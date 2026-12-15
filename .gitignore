@@ -41,3 +41,10 @@ Thumbs.db
 
 # Local Metronic reference package (not part of the app)
 metronic-tailwind-html/
+
+# Rust, React, Env & Backup artifacts
+backend-rust/target/
+frontend-react/node_modules/
+frontend-react/dist/
+.env
+data/*.db.bak*
