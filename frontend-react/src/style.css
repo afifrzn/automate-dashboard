@@ -1,0 +1,405 @@
+/* ==========================================================================
+   Dashboard App — Metronic 9 (Tailwind) Integration Layer
+   --------------------------------------------------------------------------
+   The look & feel comes from the prebuilt Metronic bundle
+   (assets/css/styles.css + assets/js/core.bundle.js). This file holds:
+     1. Legacy CSS variables aliased to Metronic design tokens (light/dark)
+     2. The rock-solid 2-column flexbox shell (AGENTS.md "Flying Navbar" rule)
+     3. Active menu state & terminal console styling for Dark/Light parity
+     4. Small Tailwind utility shims missing from the prebuilt (zero-build) CSS
+   ========================================================================== */
+
+/* ---------- 1. Design tokens (alias legacy vars -> Metronic tokens) ------- */
+:root {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+
+  --bg-primary: #f9f9f9;
+  --bg-secondary: var(--tw-card-background-color);
+  --bg-tertiary: var(--tw-gray-100);
+  --bg-code: #0d0e12;
+  --text-primary: var(--tw-gray-900);
+  --text-secondary: var(--tw-gray-700);
+  --text-muted: var(--tw-gray-500);
+  --border-color: var(--tw-gray-200);
+  --accent-blue: var(--tw-primary);
+  --accent-hover: var(--tw-primary);
+
+  --pass-bg: color-mix(in srgb, var(--tw-success) 12%, transparent);
+  --pass-text: var(--tw-success);
+  --pass-border: var(--tw-success);
+  --fail-bg: color-mix(in srgb, var(--tw-danger) 12%, transparent);
+  --fail-text: var(--tw-danger);
+  --fail-border: var(--tw-danger);
+  --error-bg: color-mix(in srgb, var(--tw-warning) 14%, transparent);
+  --error-text: var(--tw-warning);
+  --error-border: var(--tw-warning);
+  --skip-bg: var(--tw-gray-100);
+  --skip-text: var(--tw-gray-700);
+  --skip-border: var(--tw-gray-300);
+}
+
+html.dark {
+  --bg-primary: var(--tw-coal-500);
+  --bg-code: var(--tw-coal-600);
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  line-height: 1.5;
+  font-size: 13px;
+  overflow-x: hidden;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+}
+
+/* ---------- 2. Layout: rock-solid flexbox (no floating / flying navbar) --- */
+.app-container {
+  display: flex;
+  width: 100%;
+  min-height: 100vh;
+  background-color: var(--bg-primary);
+  position: relative;
+  overflow-x: hidden;
+}
+
+/* Sidebar (left column, 250px) */
+.app-sidebar {
+  width: 250px;
+  min-width: 250px;
+  max-width: 250px;
+  height: 100vh;
+  position: sticky;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  z-index: 50;
+  box-sizing: border-box;
+}
+
+.sidebar-brand {
+  height: 65px;
+  min-height: 65px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--border-color);
+  box-sizing: border-box;
+}
+
+.brand-icon {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  border-radius: 8px;
+  background: var(--tw-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  box-shadow: 0 4px 10px color-mix(in srgb, var(--tw-primary) 35%, transparent);
+}
+
+.brand-text { display: flex; flex-direction: column; }
+.brand-title { font-size: 15px; font-weight: 700; line-height: 1.2; }
+.brand-badge { font-size: 10px; font-weight: 600; letter-spacing: 0.5px; }
+
+/* Metronic Sidebar Menu Active & Hover Styling */
+.app-sidebar .menu-item.nav-tab > .menu-link {
+  text-decoration: none;
+  border-radius: 0.5rem;
+  transition: all 0.15s ease;
+}
+
+.app-sidebar .menu-item.nav-tab:hover > .menu-link {
+  background-color: var(--tw-gray-100);
+}
+
+html.dark .app-sidebar .menu-item.nav-tab:hover > .menu-link {
+  background-color: var(--tw-coal-300);
+}
+
+.app-sidebar .menu-item.nav-tab.active > .menu-link {
+  background-color: color-mix(in srgb, var(--tw-primary) 12%, transparent) !important;
+  border-color: color-mix(in srgb, var(--tw-primary) 28%, transparent) !important;
+}
+
+.app-sidebar .menu-item.nav-tab.active .menu-title {
+  color: var(--tw-primary) !important;
+  font-weight: 600 !important;
+}
+
+.app-sidebar .menu-item.nav-tab.active .menu-icon i {
+  color: var(--tw-primary) !important;
+}
+
+.sidebar-footer {
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.status-row { display: flex; justify-content: space-between; align-items: center; }
+.status-label { font-weight: 600; }
+
+/* Main area (right column) */
+.app-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-primary);
+  min-height: 100vh;
+  position: relative;
+}
+
+/* Sticky top navbar */
+.app-navbar {
+  height: 65px;
+  min-height: 65px;
+  max-height: 65px;
+  position: sticky !important;
+  top: 0 !important;
+  inset-inline-start: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  width: 100% !important;
+  background-color: var(--bg-secondary) !important;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 24px;
+  z-index: 40;
+  box-sizing: border-box;
+}
+
+.navbar-left { display: flex; align-items: center; gap: 14px; }
+.navbar-right { display: flex; align-items: center; gap: 14px; }
+.mobile-toggle-btn { display: none; }
+.breadcrumb-group { display: flex; align-items: center; gap: 8px; }
+.breadcrumb-active { font-size: 14px; font-weight: 700; }
+.breadcrumb-sep { font-size: 13px; }
+.breadcrumb-sub { font-size: 12px; }
+
+.course-picker { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.course-picker .form-label { margin: 0; font-size: 11px; font-weight: 700; width: auto; }
+.course-picker select { min-width: 220px; max-width: 340px; }
+
+.app-content-body {
+  flex: 1;
+  padding: 24px;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* Mobile */
+@media (max-width: 1023px) {
+  .mobile-toggle-btn { display: inline-flex; }
+
+  .app-sidebar {
+    position: fixed !important;
+    top: 0 !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    z-index: 100 !important;
+    transform: translateX(-100%);
+    transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: 0 0 30px rgba(0, 0, 0, 0.5);
+  }
+  .app-sidebar.mobile-open { transform: translateX(0) !important; }
+
+  .app-sidebar-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+    backdrop-filter: blur(2px);
+    z-index: 90;
+  }
+  .app-sidebar.mobile-open + .app-sidebar-backdrop { display: block !important; }
+
+  .breadcrumb-sub { display: none; }
+  .app-navbar { padding: 0 16px; }
+  .app-content-body { padding: 16px; }
+  .course-picker .form-label { display: none; }
+  .course-picker select { min-width: 140px; }
+}
+
+/* Content grids */
+.content-canvas { width: 100%; box-sizing: border-box; }
+
+.runs-layout-grid {
+  display: grid;
+  grid-template-columns: 400px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.vms-layout-grid {
+  display: grid;
+  grid-template-columns: 400px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+@media (max-width: 1180px) {
+  .runs-layout-grid, .vms-layout-grid { grid-template-columns: 1fr; }
+}
+
+.case-badge-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.grid-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+/* ---------- 3. Metronic Card & Terminal Enhancements ---------------------- */
+.card-compact > .card-header {
+  min-height: 46px;
+  padding: 0.625rem 1.25rem;
+}
+.card-compact > .card-body {
+  padding: 1rem 1.25rem;
+}
+.card-compact > .card-footer {
+  padding: 0.625rem 1.25rem;
+}
+
+.kt-terminal {
+  background-color: #0d0e12;
+  color: #f1f5f9;
+  border: 1px solid #26272f;
+  border-radius: 0.5rem;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+pre.code-block {
+  font-family: var(--font-mono);
+  background-color: #0d0e12;
+  border: 1px solid #26272f;
+  border-radius: 0.5rem;
+  padding: 12px;
+  font-size: 12px;
+  overflow-x: auto;
+  position: relative;
+  line-height: 1.5;
+  color: #38bdf8;
+}
+
+.copy-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  background-color: #1f212a;
+  color: #f5f5f5;
+  border: 1px solid #363843;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.copy-btn:hover { background-color: var(--tw-primary); color: #fff; border-color: var(--tw-primary); }
+
+/* Case drawer (right-side panel built from Metronic card tokens) */
+.case-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: 600px;
+  max-width: 92vw;
+  height: 100vh;
+  z-index: 999;
+  box-shadow: -8px 0 30px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------- 4. Utility shims (classes absent from the prebuilt CSS) ------- */
+.font-mono { font-family: var(--font-mono); }
+.overflow-y-auto { overflow-y: auto; }
+.min-h-0 { min-height: 0; }
+.max-w-\[650px\] { max-width: 650px; }
+.max-w-\[680px\] { max-width: 680px; }
+.max-w-\[92vw\] { max-width: 92vw; }
+.w-\[600px\] { width: 600px; }
+.top-\[5\%\] { top: 5%; }
+.top-\[10\%\] { top: 10%; }
+.dark .dark\:inline-flex { display: inline-flex; }
+.dark .dark\:border-t-coal-100 { border-top-color: var(--tw-coal-100); }
+.dark .dark\:border-s-coal-100 { border-inline-start-color: var(--tw-coal-100); }
+.modal-footer { border-bottom-left-radius: 0.75rem; border-bottom-right-radius: 0.75rem; }
+
+/* ---------- 5. Secondary views & tables support --------------------------- */
+.btn[style*="padding"],
+.input[style*="padding"],
+.select[style*="padding"] { height: auto; min-height: 1.5rem; }
+.textarea { height: auto; }
+.btn[style*="padding"] { line-height: 1.3; }
+
+.card.p-5 { padding: 1.25rem; }
+.card h3 { font-weight: 700; }
+
+table.data-table { width: 100%; border-collapse: collapse; }
+table.data-table th, table.data-table td {
+  padding: 12px 16px;
+  text-align: left;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 13px;
+}
+table.data-table th {
+  background-color: var(--tw-light-active);
+  color: var(--text-secondary);
+  font-weight: 600;
+  text-transform: uppercase;
+  font-size: 11px;
+  letter-spacing: 0.5px;
+}
+table.data-table tr:last-child td { border-bottom: none; }
+
+.kanban-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 15px;
+  margin-top: 15px;
+}
+.kanban-col {
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: 0.75rem;
+  padding: 14px;
+  min-height: 400px;
+}
+.kanban-col h4 {
+  font-size: 13px;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  margin-bottom: 12px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-color);
+}
+.kanban-card {
+  background-color: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 0.5rem;
+  padding: 12px;
+  margin-bottom: 10px;
+}
+.matrix-cell-ok { background-color: var(--pass-bg); color: var(--pass-text); font-weight: 700; }
+.matrix-cell-violation { background-color: var(--fail-bg); color: var(--fail-text); font-weight: 700; }
+.matrix-cell-notrun { background-color: var(--skip-bg); color: var(--text-muted); }
