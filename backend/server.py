@@ -14,7 +14,10 @@ from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 import urllib.parse
 
-from .database import get_connection, log_activity, init_db
+from .database import (
+    get_connection, log_activity, init_db,
+    verify_user_credentials, create_session, get_session, delete_session
+)
 from .importer import import_course_export, export_patched_course, import_course_zip_and_grading
 from .lint_engine import (
     lint_lab, lint_content_markdown, check_content_parity,
@@ -44,22 +47,30 @@ class AppRequestHandler(BaseHTTPRequestHandler):
         # Clean logging
         pass
 
-    def _send_json(self, data, status=200):
+    def _send_json(self, data, status=200, extra_headers=None):
         body = json.dumps(data, indent=2).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-User-Role")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-User-Role, X-User-Id, X-Session-Token")
+        self.send_header("Access-Control-Allow-Credentials", "true")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_text(self, text, status=200, content_type="text/plain; charset=utf-8"):
+    def _send_text(self, text, status=200, content_type="text/plain; charset=utf-8", extra_headers=None):
         body = text.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Credentials", "true")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
@@ -70,17 +81,48 @@ class AppRequestHandler(BaseHTTPRequestHandler):
         raw = self.rfile.read(content_length).decode("utf-8")
         return json.loads(raw)
 
+    def _get_auth_from_request(self):
+        """Extracts and verifies session token or user credentials from headers / cookies."""
+        auth_hdr = self.headers.get("Authorization", "")
+        token = None
+        if auth_hdr.startswith("Bearer "):
+            token = auth_hdr[7:].strip()
+        if not token:
+            token = self.headers.get("X-Session-Token", "").strip()
+        if not token:
+            cookie_hdr = self.headers.get("Cookie", "")
+            for part in cookie_hdr.split(";"):
+                part = part.strip()
+                if part.startswith("dashboard_session="):
+                    token = part.split("=", 1)[1].strip()
+                    break
+
+        if token:
+            sess = get_session(token)
+            if sess:
+                return sess["user_id"], sess["role"], sess["name"], sess["username"], token
+
+        # Fallback to headers X-User-Id / X-User-Role for backward compatibility
+        if "X-User-Id" in self.headers or "X-User-Role" in self.headers:
+            uid = self.headers.get("X-User-Id", "operator")
+            role = self.headers.get("X-User-Role", "Operator")
+            return uid, role, uid.capitalize(), uid, None
+
+        return "anonymous", "Viewer", "Guest", "anonymous", None
+
     def do_OPTIONS(self):
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-User-Role, X-User-Id")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-User-Role, X-User-Id, X-Session-Token")
+        self.send_header("Access-Control-Allow-Credentials", "true")
         self.end_headers()
 
     def do_GET(self):
         parsed_url = urllib.parse.urlparse(self.path)
         path = parsed_url.path
         query = urllib.parse.parse_qs(parsed_url.query)
+        user_id, user_role, user_name, username, token = self._get_auth_from_request()
 
         # SSE Endpoint for live run progress
         if path.startswith("/api/v1/runs/") and path.endswith("/events"):
@@ -90,7 +132,7 @@ class AppRequestHandler(BaseHTTPRequestHandler):
 
         # REST API Routes
         if path.startswith("/api/v1/"):
-            self.handle_api_get(path, query)
+            self.handle_api_get(path, query, user_id=user_id, user_role=user_role, user_name=user_name, username=username)
             return
 
         # Static file delivery
@@ -100,8 +142,7 @@ class AppRequestHandler(BaseHTTPRequestHandler):
         parsed_url = urllib.parse.urlparse(self.path)
         path = parsed_url.path
         query = urllib.parse.parse_qs(parsed_url.query)
-        user_id = self.headers.get("X-User-Id", "author")
-        user_role = self.headers.get("X-User-Role", "Author")
+        user_id, user_role, user_name, username, token = self._get_auth_from_request()
 
         try:
             body = self._read_json()
@@ -109,14 +150,13 @@ class AppRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "Invalid JSON body", "details": str(e)}, 400)
             return
 
-        self.handle_api_post(path, query, body, user_id, user_role)
+        self.handle_api_post(path, query, body, user_id, user_role, user_name=user_name, username=username, token=token)
 
     def do_PUT(self):
         parsed_url = urllib.parse.urlparse(self.path)
         path = parsed_url.path
         query = urllib.parse.parse_qs(parsed_url.query)
-        user_id = self.headers.get("X-User-Id", "author")
-        user_role = self.headers.get("X-User-Role", "Author")
+        user_id, user_role, user_name, username, token = self._get_auth_from_request()
 
         try:
             body = self._read_json()
@@ -130,8 +170,7 @@ class AppRequestHandler(BaseHTTPRequestHandler):
         parsed_url = urllib.parse.urlparse(self.path)
         path = parsed_url.path
         query = urllib.parse.parse_qs(parsed_url.query)
-        user_id = self.headers.get("X-User-Id", "author")
-        user_role = self.headers.get("X-User-Role", "Author")
+        user_id, user_role, user_name, username, token = self._get_auth_from_request()
 
         try:
             body = self._read_json()
@@ -145,8 +184,7 @@ class AppRequestHandler(BaseHTTPRequestHandler):
         parsed_url = urllib.parse.urlparse(self.path)
         path = parsed_url.path
         query = urllib.parse.parse_qs(parsed_url.query)
-        user_id = self.headers.get("X-User-Id", "admin")
-        user_role = self.headers.get("X-User-Role", "Admin")
+        user_id, user_role, user_name, username, token = self._get_auth_from_request()
         self.handle_api_delete(path, query, user_id, user_role)
 
     # ==================== SSE Streaming ====================
@@ -191,9 +229,26 @@ class AppRequestHandler(BaseHTTPRequestHandler):
 
     # ==================== GET Routes ====================
 
-    def handle_api_get(self, path, query):
+    def handle_api_get(self, path, query, user_id="anonymous", user_role="Viewer", user_name="Guest", username="anonymous"):
         conn = get_connection()
         c = conn.cursor()
+
+        # Auth Me check
+        if path == "/api/v1/auth/me":
+            conn.close()
+            if user_id != "anonymous":
+                self._send_json({
+                    "authenticated": True,
+                    "user": {
+                        "id": user_id,
+                        "username": username,
+                        "role": user_role,
+                        "name": user_name
+                    }
+                })
+            else:
+                self._send_json({"authenticated": False, "error": "Not authenticated"}, 401)
+            return
 
         # Overview stats
         if path == "/api/v1/overview":
@@ -263,6 +318,22 @@ class AppRequestHandler(BaseHTTPRequestHandler):
 
             conn.close()
             self._send_json(labs)
+            return
+
+        # Single Course details
+        if path.startswith("/api/v1/courses/") and not (path.endswith("/labs") or path.endswith("/export")):
+            cid_or_slug = path.split("/")[4]
+            c.execute("SELECT * FROM courses WHERE slug = ? OR id = ?", (cid_or_slug, cid_or_slug))
+            crow = c.fetchone()
+            if not crow:
+                conn.close()
+                self._send_json({"error": "Course not found"}, 404)
+                return
+            course_data = dict(crow)
+            c.execute("SELECT count(*) FROM labs WHERE course_id = ? OR course_id = ?", (course_data["id"], course_data["slug"]))
+            course_data["labs_count"] = c.fetchone()[0]
+            conn.close()
+            self._send_json(course_data)
             return
 
         # Lab Markdown Instructions & Grader Cases
@@ -537,9 +608,38 @@ class AppRequestHandler(BaseHTTPRequestHandler):
 
     # ==================== POST Routes ====================
 
-    def handle_api_post(self, path, query, body, user_id, user_role):
+    def handle_api_post(self, path, query, body, user_id, user_role, user_name="Guest", username="anonymous", token=None):
         conn = get_connection()
         c = conn.cursor()
+
+        # Auth Login
+        if path == "/api/v1/auth/login":
+            conn.close()
+            uname = str(body.get("username", "")).strip()
+            pwd = str(body.get("password", ""))
+            user_dict = verify_user_credentials(uname, pwd)
+            if not user_dict:
+                self._send_json({"error": "Invalid username or password"}, 401)
+                return
+            new_token, sess = create_session(user_dict)
+            log_activity(user_dict["id"], "login", "user", user_dict["id"])
+            cookie_hdr = f"dashboard_session={new_token}; Path=/; SameSite=Lax; Max-Age=604800; HttpOnly"
+            self._send_json({
+                "status": "ok",
+                "token": new_token,
+                "user": user_dict
+            }, 200, extra_headers={"Set-Cookie": cookie_hdr})
+            return
+
+        # Auth Logout
+        if path == "/api/v1/auth/logout":
+            conn.close()
+            if token:
+                delete_session(token)
+                log_activity(user_id, "logout", "user", user_id)
+            cookie_hdr = "dashboard_session=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax; HttpOnly"
+            self._send_json({"status": "logged_out"}, 200, extra_headers={"Set-Cookie": cookie_hdr})
+            return
 
         # Import course export JSON
         if path == "/api/v1/imports/course-export":
@@ -1025,16 +1125,34 @@ class AppRequestHandler(BaseHTTPRequestHandler):
             self._send_json({"status": "created", "id": fid})
             return
 
-        # Save / Add Testing VM Target
+        # Save / Add / Update Testing VM Target
         if path == "/api/v1/targets":
-            tid = body.get("id") or f"vm_{uuid.uuid4().hex[:8]}"
+            tid = body.get("id")
+            existing_target = None
+            if tid:
+                c.execute("SELECT * FROM targets WHERE id = ?", (tid,))
+                existing_target = c.fetchone()
+            if not tid:
+                tid = f"vm_{uuid.uuid4().hex[:8]}"
+
             name = body.get("name", "Testing VM")
             host = body.get("host", "127.0.0.1")
             port = int(body.get("port", 22))
             user = body.get("user", "student")
-            password = body.get("password", "")
+
+            password = body.get("password")
+            if (password is None or password == "") and existing_target:
+                password = existing_target["password"] or ""
+            else:
+                password = password or ""
+
             nusactl_user = body.get("nusactl_username", "")
-            nusactl_pass = body.get("nusactl_password", "")
+            nusactl_pass = body.get("nusactl_password")
+            if (nusactl_pass is None or nusactl_pass == "") and existing_target:
+                nusactl_pass = existing_target["nusactl_password"] or ""
+            else:
+                nusactl_pass = nusactl_pass or ""
+
             modifiable = 1 if body.get("modifiable", True) else 0
             notes = body.get("notes", "")
 
@@ -1045,8 +1163,9 @@ class AppRequestHandler(BaseHTTPRequestHandler):
             conn.commit()
             conn.close()
 
-            log_activity(user_id, "add_test_vm", "target", tid, None, {"name": name, "host": host, "user": user})
-            self._send_json({"status": "created", "id": tid, "name": name})
+            action = "update_test_vm" if existing_target else "add_test_vm"
+            log_activity(user_id, action, "target", tid, None, {"name": name, "host": host, "user": user})
+            self._send_json({"status": "saved", "id": tid, "name": name, "action": action})
             return
 
         # Test VM SSH Connection
@@ -1098,6 +1217,84 @@ class AppRequestHandler(BaseHTTPRequestHandler):
     def handle_api_put(self, path, query, body, user_id, user_role):
         conn = get_connection()
         c = conn.cursor()
+
+        # Update Course Metadata
+        if path.startswith("/api/v1/courses/") and not (path.endswith("/md") or path.endswith("/grade")):
+            target_ident = path.split("/")[4]
+            c.execute("SELECT * FROM courses WHERE slug = ? OR id = ?", (target_ident, target_ident))
+            crow = c.fetchone()
+            if not crow:
+                conn.close()
+                self._send_json({"error": "Course not found"}, 404)
+                return
+            old_course = dict(crow)
+            cid = old_course["id"]
+            old_slug = old_course["slug"]
+
+            new_title = (body.get("title") or old_course["title"]).strip()
+            new_slug = (body.get("slug") or old_course["slug"]).strip()
+            new_lang = (body.get("default_language") or old_course.get("default_language", "id")).strip()
+
+            c.execute("""
+                UPDATE courses SET title = ?, slug = ?, default_language = ?
+                WHERE id = ?
+            """, (new_title, new_slug, new_lang, cid))
+
+            if new_slug != old_slug:
+                c.execute("UPDATE runs SET course = ? WHERE course = ?", (new_slug, old_slug))
+                c.execute("UPDATE labs SET course_id = ? WHERE course_id = ?", (cid, old_slug))
+
+            conn.commit()
+            c.execute("SELECT * FROM courses WHERE id = ?", (cid,))
+            updated_course = dict(c.fetchone())
+            conn.close()
+
+            log_activity(user_id, "update_course", "course", cid, old_course, updated_course)
+            self._send_json({"status": "updated", "course": updated_course})
+            return
+
+        # Update Target VM
+        if path.startswith("/api/v1/targets/"):
+            tid = path.split("/")[4]
+            c.execute("SELECT * FROM targets WHERE id = ?", (tid,))
+            t_row = c.fetchone()
+            if not t_row:
+                conn.close()
+                self._send_json({"error": "Target VM not found"}, 404)
+                return
+            old_target = dict(t_row)
+
+            name = body.get("name", old_target["name"])
+            host = body.get("host", old_target["host"])
+            port = int(body.get("port", old_target["port"]))
+            user = body.get("user", old_target["user"])
+
+            password = body.get("password")
+            if password is None or password == "":
+                password = old_target.get("password", "")
+
+            nusactl_user = body.get("nusactl_username", old_target.get("nusactl_username", ""))
+            nusactl_pass = body.get("nusactl_password")
+            if nusactl_pass is None or nusactl_pass == "":
+                nusactl_pass = old_target.get("nusactl_password", "")
+
+            modifiable = 1 if body.get("modifiable", old_target["modifiable"]) else 0
+            notes = body.get("notes", old_target.get("notes", ""))
+
+            c.execute("""
+                UPDATE targets SET
+                    name = ?, host = ?, port = ?, user = ?, password = ?,
+                    nusactl_username = ?, nusactl_password = ?, modifiable = ?, notes = ?
+                WHERE id = ?
+            """, (name, host, port, user, password, nusactl_user, nusactl_pass, modifiable, notes, tid))
+            conn.commit()
+            c.execute("SELECT * FROM targets WHERE id = ?", (tid,))
+            updated_target = dict(c.fetchone())
+            conn.close()
+
+            log_activity(user_id, "update_test_vm", "target", tid, old_target, updated_target)
+            self._send_json({"status": "updated", "target": updated_target})
+            return
 
         # Update Lab Markdown Instructions
         if path.startswith("/api/v1/labs/") and path.endswith("/md"):
@@ -1254,19 +1451,32 @@ class AppRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path.startswith("/api/v1/courses/"):
-            slug = path.split("/")[4]
-            c.execute("SELECT id FROM courses WHERE slug = ?", (slug,))
+            ident = path.split("/")[4]
+            c.execute("SELECT id, slug, title FROM courses WHERE slug = ? OR id = ?", (ident, ident))
             row = c.fetchone()
             if row:
                 cid = row["id"]
-                c.execute("DELETE FROM grade_cases WHERE lab_id IN (SELECT id FROM labs WHERE course_id = ?)", (cid,))
-                c.execute("DELETE FROM labs WHERE course_id = ?", (cid,))
+                c_slug = row["slug"]
+                c.execute("DELETE FROM case_overlays WHERE case_id IN (SELECT id FROM grade_cases WHERE lab_id IN (SELECT id FROM labs WHERE course_id = ? OR course_id = ?))", (cid, c_slug))
+                c.execute("DELETE FROM grade_cases WHERE lab_id IN (SELECT id FROM labs WHERE course_id = ? OR course_id = ?)", (cid, c_slug))
+                c.execute("DELETE FROM validation_cells WHERE lab_id IN (SELECT id FROM labs WHERE course_id = ? OR course_id = ?)", (cid, c_slug))
+                c.execute("DELETE FROM run_steps WHERE run_id IN (SELECT run_id FROM runs WHERE course = ? OR lab_id IN (SELECT id FROM labs WHERE course_id = ? OR course_id = ?))", (c_slug, cid, c_slug))
+                c.execute("DELETE FROM case_results WHERE run_id IN (SELECT run_id FROM runs WHERE course = ? OR lab_id IN (SELECT id FROM labs WHERE course_id = ? OR course_id = ?))", (c_slug, cid, c_slug))
+                c.execute("DELETE FROM debug_logs WHERE run_id IN (SELECT run_id FROM runs WHERE course = ? OR lab_id IN (SELECT id FROM labs WHERE course_id = ? OR course_id = ?))", (c_slug, cid, c_slug))
+                c.execute("DELETE FROM cross_checks WHERE run_id IN (SELECT run_id FROM runs WHERE course = ? OR lab_id IN (SELECT id FROM labs WHERE course_id = ? OR course_id = ?))", (c_slug, cid, c_slug))
+                c.execute("DELETE FROM gates WHERE run_id IN (SELECT run_id FROM runs WHERE course = ? OR lab_id IN (SELECT id FROM labs WHERE course_id = ? OR course_id = ?))", (c_slug, cid, c_slug))
+                c.execute("DELETE FROM runs WHERE course = ? OR lab_id IN (SELECT id FROM labs WHERE course_id = ? OR course_id = ?)", (c_slug, cid, c_slug))
+                c.execute("DELETE FROM labs WHERE course_id = ? OR course_id = ?", (cid, c_slug))
+                c.execute("DELETE FROM submodules WHERE module_id IN (SELECT id FROM modules WHERE course_id = ?)", (cid,))
                 c.execute("DELETE FROM modules WHERE course_id = ?", (cid,))
                 c.execute("DELETE FROM courses WHERE id = ?", (cid,))
                 conn.commit()
+                conn.close()
+                log_activity(user_id, "delete_course", "course", cid, {"slug": c_slug, "title": row["title"]})
+                self._send_json({"status": "deleted", "id": cid, "slug": c_slug})
+                return
             conn.close()
-            log_activity(user_id, "delete_course", "course", slug)
-            self._send_json({"status": "deleted", "slug": slug})
+            self._send_json({"error": "Course not found"}, 404)
             return
 
         conn.close()

@@ -8,7 +8,9 @@ import sqlite3
 import json
 import os
 import uuid
-from datetime import datetime, timezone
+import hashlib
+import secrets
+from datetime import datetime, timezone, timedelta
 
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "dashboard.db")
 
@@ -444,7 +446,20 @@ def init_db():
         id TEXT PRIMARY KEY,
         username TEXT UNIQUE NOT NULL,
         role TEXT NOT NULL,
-        name TEXT NOT NULL
+        name TEXT NOT NULL,
+        password TEXT
+    )""")
+
+    c.execute("""
+    CREATE TABLE IF NOT EXISTS sessions (
+        token TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        username TEXT NOT NULL,
+        role TEXT NOT NULL,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        FOREIGN KEY(user_id) REFERENCES users(id)
     )""")
 
     c.execute("""
@@ -453,16 +468,26 @@ def init_db():
         value TEXT NOT NULL
     )""")
 
+    # Dynamic migrations for users table columns
+    user_cols = [row[1] for row in c.execute("PRAGMA table_info(users)").fetchall()]
+    if "password" not in user_cols:
+        c.execute("ALTER TABLE users ADD COLUMN password TEXT")
+
     # Populate default users and settings if empty
     c.execute("SELECT count(*) FROM users")
     if c.fetchone()[0] == 0:
         default_users = [
-            ("u_admin", "admin", "Admin", "System Administrator"),
-            ("u_operator", "operator", "Operator", "Lab Operator"),
-            ("u_author", "author", "Author", "Course Author"),
-            ("u_viewer", "viewer", "Viewer", "Read-only Reviewer")
+            ("u_admin", "admin", "Admin", "System Administrator", "admin123"),
+            ("u_operator", "operator", "Operator", "Lab Operator", "operator123"),
+            ("u_author", "author", "Author", "Course Author", "author123"),
+            ("u_viewer", "viewer", "Viewer", "Read-only Reviewer", "viewer123")
         ]
-        c.executemany("INSERT INTO users (id, username, role, name) VALUES (?, ?, ?, ?)", default_users)
+        c.executemany("INSERT INTO users (id, username, role, name, password) VALUES (?, ?, ?, ?, ?)", default_users)
+    else:
+        c.execute("UPDATE users SET password = 'admin123' WHERE username = 'admin' AND (password IS NULL OR password = '')")
+        c.execute("UPDATE users SET password = 'operator123' WHERE username = 'operator' AND (password IS NULL OR password = '')")
+        c.execute("UPDATE users SET password = 'author123' WHERE username = 'author' AND (password IS NULL OR password = '')")
+        c.execute("UPDATE users SET password = 'viewer123' WHERE username = 'viewer' AND (password IS NULL OR password = '')")
 
     c.execute("SELECT count(*) FROM settings")
     if c.fetchone()[0] == 0:
@@ -482,6 +507,92 @@ def init_db():
     except sqlite3.OperationalError:
         pass
 
+    conn.commit()
+    conn.close()
+
+def hash_password(password: str) -> str:
+    """Hashes a password using SHA-256."""
+    return hashlib.sha256(str(password).encode("utf-8")).hexdigest()
+
+def verify_user_credentials(username, password):
+    """Verifies username and password against users table. Returns user dict or None."""
+    if not username or password is None:
+        return None
+    conn = get_connection()
+    c = conn.cursor()
+    c.execute("SELECT id, username, role, name, password FROM users WHERE username = ?", (str(username).strip(),))
+    row = c.fetchone()
+    conn.close()
+    if not row:
+        return None
+    stored = row["password"] or ""
+    # Support both plain text match and SHA-256 hash match
+    if stored == password or stored == hash_password(password):
+        return {
+            "id": row["id"],
+            "username": row["username"],
+            "role": row["role"],
+            "name": row["name"]
+        }
+    return None
+
+def create_session(user_dict, duration_days=7):
+    """Creates a session token, stores it in sessions table, and returns token and session dict."""
+    conn = get_connection()
+    c = conn.cursor()
+    token = secrets.token_hex(24)
+    now = datetime.now(timezone.utc)
+    expires = now + timedelta(days=duration_days)
+    now_iso = now.isoformat()
+    expires_iso = expires.isoformat()
+
+    c.execute("""
+        INSERT INTO sessions (token, user_id, username, role, name, created_at, expires_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+    """, (
+        token,
+        user_dict["id"],
+        user_dict["username"],
+        user_dict["role"],
+        user_dict["name"],
+        now_iso,
+        expires_iso
+    ))
+    conn.commit()
+    conn.close()
+    return token, {
+        "token": token,
+        "user_id": user_dict["id"],
+        "username": user_dict["username"],
+        "role": user_dict["role"],
+        "name": user_dict["name"],
+        "expires_at": expires_iso
+    }
+
+def get_session(token):
+    """Retrieves session if valid and not expired."""
+    if not token:
+        return None
+    conn = get_connection()
+    c = conn.cursor()
+    c.execute("SELECT token, user_id, username, role, name, created_at, expires_at FROM sessions WHERE token = ?", (str(token).strip(),))
+    row = c.fetchone()
+    conn.close()
+    if not row:
+        return None
+    now_iso = datetime.now(timezone.utc).isoformat()
+    if row["expires_at"] < now_iso:
+        delete_session(token)
+        return None
+    return dict(row)
+
+def delete_session(token):
+    """Deletes a session token from sessions table."""
+    if not token:
+        return
+    conn = get_connection()
+    c = conn.cursor()
+    c.execute("DELETE FROM sessions WHERE token = ?", (str(token).strip(),))
     conn.commit()
     conn.close()
 

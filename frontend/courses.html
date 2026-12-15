@@ -127,6 +127,23 @@
             <i class="ki-filled ki-sun hidden dark:inline-flex"></i>
           </button>
 
+          <!-- User Authentication Section (No Emote) -->
+          <div id="navAuthSection" class="flex items-center gap-2">
+            <div id="navUserProfile" class="items-center gap-2" style="display: none;">
+              <span class="badge badge-sm badge-outline flex items-center gap-1.5 font-medium">
+                <i class="ki-filled ki-user text-primary"></i>
+                <span id="navUserName">Operator</span>
+                <span class="badge badge-xs badge-primary ms-1" id="navUserRole">Operator</span>
+              </span>
+              <button class="btn btn-xs btn-light" onclick="handleLogout()" title="Sign Out">
+                <i class="ki-filled ki-exit-right"></i> Sign Out
+              </button>
+            </div>
+            <button id="navLoginBtn" class="btn btn-xs btn-primary" onclick="openLoginModal()" style="display: none;">
+              <i class="ki-filled ki-entrance-left"></i> Sign In
+            </button>
+          </div>
+
           <!-- Hidden compatibility controls -->
           <div style="display: none;">
             <input type="text" id="globalSearch">
@@ -139,19 +156,7 @@
 
       <!-- 3. Main Content Canvas -->
       <main class="app-content-body" id="content">
-        <!-- View Containers -->
-        <section id="view-runs" class="view-panel" style="display: none;"></section>
         <section id="view-courses" class="view-panel"></section>
-        <section id="view-vms" class="view-panel" style="display: none;"></section>
-        <section id="view-reports" class="view-panel" style="display: none;"></section>
-        <section id="view-overview" class="view-panel" style="display: none;"></section>
-        <section id="view-validation" class="view-panel" style="display: none;"></section>
-        <section id="view-crosscheck" class="view-panel" style="display: none;"></section>
-        <section id="view-findings" class="view-panel" style="display: none;"></section>
-        <section id="view-audit" class="view-panel" style="display: none;"></section>
-        <section id="view-manifest" class="view-panel" style="display: none;"></section>
-        <section id="view-quizzes" class="view-panel" style="display: none;"></section>
-        <section id="view-settings" class="view-panel" style="display: none;"></section>
       </main>
 
     </div>
@@ -166,32 +171,13 @@
     <div id="drawerContent" class="p-5 grow overflow-y-auto"></div>
   </div>
 
-  <!-- Run Gate Modal (Section 10.4) -->
-  <div id="gateModal" class="modal" data-modal="true">
-    <div class="modal-content max-w-[600px] top-[10%]">
-      <div class="modal-header">
-        <h3 class="modal-title text-danger">⚠️ Operator Approval Required: State-Changing Gate</h3>
-        <button class="btn btn-xs btn-icon btn-light" onclick="closeGateModal()"><i class="ki-filled ki-cross"></i></button>
-      </div>
-      <div class="modal-body">
-        <p class="mb-2.5 text-gray-700">
-          The grading run paused in <code>awaiting_gate</code>. The following commands change lab VM state (kind: <strong id="gateKind"></strong>):
-        </p>
-        <pre class="code-block mb-4 text-danger" id="gateCommands"></pre>
-        <div id="gateNotes" class="text-xs text-gray-500 mb-4"></div>
-        <div class="flex justify-end gap-2.5">
-          <button class="btn btn-light" onclick="decideGate('deny')">Deny (Skip Steps)</button>
-          <button class="btn btn-danger" onclick="decideGate('approve')">Approve &amp; Execute (Operator Role)</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
   <!-- Create New Lab Modal -->
   <div id="newLabModal" class="modal" data-modal="true">
     <div class="modal-content max-w-[650px] top-[5%]">
       <div class="modal-header">
-        <h3 class="modal-title">+ Create New Lab</h3>
+        <h3 class="modal-title flex items-center gap-2">
+          <i class="ki-filled ki-plus text-primary"></i> Create New Lab
+        </h3>
         <button class="btn btn-xs btn-icon btn-light" onclick="closeNewLabModal()"><i class="ki-filled ki-cross"></i></button>
       </div>
       <div class="modal-body flex flex-col gap-3" style="max-height: 75vh; overflow-y: auto;">
@@ -234,21 +220,23 @@
     </div>
   </div>
 
-  <!-- Import Course & Grading Modal -->
+  <!-- Import Course & Grading Modal (No Emote) -->
   <div id="importModal" class="modal" data-modal="true">
     <div class="modal-content max-w-[680px] top-[5%]">
       <div class="modal-header">
-        <h3 class="modal-title">📂 Import Course (.zip) &amp; Grading (.json) Package</h3>
+        <h3 class="modal-title flex items-center gap-2">
+          <i class="ki-filled ki-cloud-add text-primary"></i> Import Course (.zip) &amp; Grading (.json) Package
+        </h3>
         <button class="btn btn-xs btn-icon btn-light" onclick="closeImportModal()"><i class="ki-filled ki-cross"></i></button>
       </div>
 
       <div class="modal-body flex flex-col gap-3.5" style="max-height: 75vh; overflow-y: auto;">
         <div class="flex gap-2.5">
           <button class="btn btn-sm btn-outline btn-primary" onclick="loadSamplePackage('gitlab')">
-            ⚡ 1-Click Load: GitLab Fundamental (.zip + .json)
+            <i class="ki-filled ki-flash me-1"></i> 1-Click Load: GitLab Fundamental (.zip + .json)
           </button>
           <button class="btn btn-sm btn-light" onclick="loadSampleImport('dok8s')">
-            ⚡ Load dok8s Export (.json)
+            <i class="ki-filled ki-folder me-1"></i> Load dok8s Export (.json)
           </button>
         </div>
 
@@ -278,8 +266,92 @@
     </div>
   </div>
 
-  <!-- Metronic 9 Scripts & Application Logic -->
+  <!-- Edit Course Modal (No Emote) -->
+  <div id="editCourseModal" class="modal" data-modal="true" style="display: none;">
+    <div class="modal-content max-w-[500px] top-[10%]">
+      <div class="modal-header">
+        <h3 class="modal-title flex items-center gap-2">
+          <i class="ki-filled ki-pencil text-primary"></i> Edit Course Metadata
+        </h3>
+        <button class="btn btn-xs btn-icon btn-light" onclick="closeEditCourseModal()"><i class="ki-filled ki-cross"></i></button>
+      </div>
+      <div class="modal-body flex flex-col gap-3.5">
+        <input type="hidden" id="editCourseOriginalSlug" value="">
+        <div class="flex flex-col gap-1">
+          <label class="form-label text-xs text-gray-600 uppercase font-semibold">Course Title / Name:</label>
+          <input type="text" id="editCourseTitleInput" class="input input-sm" placeholder="e.g. GitLab Fundamental">
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="form-label text-xs text-gray-600 uppercase font-semibold">Course Slug / Code:</label>
+          <input type="text" id="editCourseSlugInput" class="input input-sm font-mono" placeholder="e.g. gitlab-fundamental">
+          <span class="text-2xs text-gray-500">Slug is used in URLs and nusactl grade mapping.</span>
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="form-label text-xs text-gray-600 uppercase font-semibold">Default Language:</label>
+          <select id="editCourseLangSelect" class="select select-sm">
+            <option value="id">Indonesian (id)</option>
+            <option value="en">English (en)</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer flex justify-end gap-2.5 px-5 py-4 border-t border-t-gray-200 dark:border-t-coal-100">
+        <button type="button" class="btn btn-sm btn-light" onclick="closeEditCourseModal()">Cancel</button>
+        <button type="button" class="btn btn-sm btn-primary" onclick="submitEditCourse()">
+          <i class="ki-filled ki-check me-1"></i> Save Changes
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Login Modal (Metronic Zero-Emote Authentication) -->
+  <div id="loginModal" class="modal" data-modal="true" style="display: none;">
+    <div class="modal-content max-w-[460px] top-[10%]">
+      <div class="modal-header">
+        <h3 class="modal-title flex items-center gap-2">
+          <i class="ki-filled ki-entrance-left text-primary"></i> Sign In to Dashboard App
+        </h3>
+        <button class="btn btn-xs btn-icon btn-light" onclick="closeLoginModal()"><i class="ki-filled ki-cross"></i></button>
+      </div>
+      <div class="modal-body flex flex-col gap-3.5">
+        <div id="loginErrorMsg" class="card p-3 border border-danger text-danger text-xs" style="display: none;"></div>
+        <div class="flex flex-col gap-1">
+          <label class="form-label text-xs text-gray-600 uppercase font-semibold">Username</label>
+          <input type="text" id="loginUsernameInput" class="input input-sm" placeholder="e.g. admin or operator" autocomplete="username">
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="form-label text-xs text-gray-600 uppercase font-semibold">Password</label>
+          <input type="password" id="loginPasswordInput" class="input input-sm" placeholder="Enter password" autocomplete="current-password">
+        </div>
+        <div class="card p-3 bg-light-active flex flex-col gap-2">
+          <span class="text-2xs font-semibold text-gray-600 uppercase">Quick Select Account:</span>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" class="btn btn-xs btn-light justify-center" onclick="quickFillLogin('admin', 'admin123')">
+              Admin (admin123)
+            </button>
+            <button type="button" class="btn btn-xs btn-light justify-center" onclick="quickFillLogin('operator', 'operator123')">
+              Operator (operator123)
+            </button>
+            <button type="button" class="btn btn-xs btn-light justify-center" onclick="quickFillLogin('author', 'author123')">
+              Author (author123)
+            </button>
+            <button type="button" class="btn btn-xs btn-light justify-center" onclick="quickFillLogin('viewer', 'viewer123')">
+              Viewer (viewer123)
+            </button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer flex justify-end gap-2.5 px-5 py-4 border-t border-t-gray-200 dark:border-t-coal-100">
+        <button type="button" class="btn btn-sm btn-light" onclick="closeLoginModal()">Cancel</button>
+        <button type="button" class="btn btn-sm btn-primary" onclick="submitLogin()">
+          <i class="ki-filled ki-check me-1"></i> Sign In
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Metronic 9 Scripts & Modular Page Logic -->
   <script src="assets/js/core.bundle.js"></script>
-  <script src="app.js?v=20261110_02"></script>
+  <script src="js/shared.js?v=20261215_01"></script>
+  <script src="js/courses.js?v=20261215_01"></script>
 </body>
 </html>
