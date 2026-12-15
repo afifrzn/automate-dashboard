@@ -1405,7 +1405,7 @@ def execute_lab_instructions_agent(target, steps, env_vars=None, is_mock=False, 
             stdout = f"Simulated: {raw}"
             stderr = ""
         else:
-            exit_code, stdout, stderr = execute_remote_ssh(target, s_cmd, env_vars=env_vars)
+            exit_code, stdout, stderr = execute_remote_ssh(target, s_cmd, env_vars=env_vars, timeout_sec=180)
 
         if exit_code != 0:
             success = False
@@ -1951,7 +1951,7 @@ def solve_unsolved_cases_agent(
                 if is_mock:
                     f_exit, f_out, f_err = 0, f"Remediated case {c_idx} step {step_i}", ""
                 else:
-                    f_exit, f_out, f_err = execute_remote_ssh(target, f_cmd, env_vars=env_vars)
+                    f_exit, f_out, f_err = execute_remote_ssh(target, f_cmd, env_vars=env_vars, timeout_sec=120)
 
                 emit("ai_case_fix_step", {
                     "case_index": c_idx,

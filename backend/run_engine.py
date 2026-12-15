@@ -72,6 +72,109 @@ def test_target_connection(host, port, user, password=None, auth_ref=None):
     except Exception as e:
         return {"status": "error", "message": f"Connection failed: {str(e)}"}
 
+def test_nusactl_login(host, port, user, password=None, auth_ref=None, nusactl_username="", nusactl_password=""):
+    """
+    Tests SSH connectivity and verifies `nusactl login` on the target VM.
+    """
+    if not host or not user:
+        return {"status": "error", "message": "SSH host and username are required."}
+    if not nusactl_username:
+        return {"status": "error", "message": "nusactl username is required."}
+
+    ssh = paramiko.SSHClient()
+    ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    try:
+        connect_kwargs = {
+            "hostname": host,
+            "port": int(port or 22),
+            "username": user,
+            "timeout": 8,
+            "banner_timeout": 8
+        }
+        if password:
+            connect_kwargs["password"] = password
+        if auth_ref and os.path.exists(auth_ref):
+            connect_kwargs["key_filename"] = auth_ref
+
+        ssh.connect(**connect_kwargs)
+
+        u_esc = str(nusactl_username).replace("'", "'\\''")
+        p_esc = str(nusactl_password or "").replace("'", "'\\''")
+        cmd = (
+            f"export NUSA_USERNAME='{u_esc}'; "
+            f"export NUSA_PASSWORD='{p_esc}'; "
+            f"export NUSACTL_USER='{u_esc}'; "
+            f"export NUSACTL_PASS='{p_esc}'; "
+            "if ! command -v nusactl >/dev/null 2>&1; then "
+            "echo 'ERROR: nusactl binary not found in PATH'; exit 127; "
+            "fi; "
+            "nusactl login"
+        )
+        stdin, stdout, stderr = ssh.exec_command(cmd, get_pty=True, timeout=20)
+        chan = stdout.channel
+
+        buf = ""
+        sent_user = False
+        sent_pass = False
+        deadline = time.time() + 18
+
+        while time.time() < deadline:
+            if chan.recv_ready():
+                chunk = chan.recv(4096).decode("utf-8", errors="replace")
+                buf += chunk
+                clean_buf = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", buf).lower()
+                if not sent_user and "username:" in clean_buf:
+                    chan.sendall((nusactl_username + "\n").encode("utf-8"))
+                    sent_user = True
+                if not sent_pass and "password:" in clean_buf:
+                    chan.sendall(((nusactl_password or "") + "\n").encode("utf-8"))
+                    sent_pass = True
+            elif chan.exit_status_ready():
+                break
+            else:
+                time.sleep(0.05)
+
+        while chan.recv_ready():
+            buf += chan.recv(4096).decode("utf-8", errors="replace")
+
+        exit_code = chan.recv_exit_status()
+        ssh.close()
+
+        clean_out = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", buf).replace("\r\n", "\n").strip()
+        ssh_header = f"[SSH] Connected to {user}@{host}:{int(port or 22)}"
+        combined = redact_text(f"{ssh_header}\n{clean_out}" if clean_out else ssh_header)
+        if nusactl_password:
+            combined = combined.replace(nusactl_password, "[REDACTED]")
+        if password:
+            combined = combined.replace(password, "[REDACTED]")
+
+        lower = combined.lower()
+        error_markers = [
+            "invalid", "unauthorized", "failed", "gagal", "error:", "not found",
+            "wrong", "incorrect", "salah", "denied", "rejected", "bad credentials"
+        ]
+        has_error = any(w in lower for w in error_markers)
+        if exit_code == 0 and not has_error:
+            return {
+                "status": "ok",
+                "exit_code": exit_code,
+                "message": f"nusactl login succeeded for '{nusactl_username}' via {user}@{host}.",
+                "output": combined
+            }
+        return {
+            "status": "error",
+            "exit_code": exit_code,
+            "message": f"nusactl login failed (exit {exit_code}).",
+            "output": combined
+        }
+    except Exception as e:
+        msg = redact_text(str(e))
+        if nusactl_password:
+            msg = msg.replace(nusactl_password, "[REDACTED]")
+        if password:
+            msg = msg.replace(password, "[REDACTED]")
+        return {"status": "error", "message": f"nusactl login test failed: {msg}", "output": ""}
+
 def execute_remote_ssh(target, cmd, env_vars=None, timeout_sec=30):
     """
     Executes a bash command over SSH using Paramiko with password or key auth,
@@ -106,7 +209,22 @@ def execute_remote_ssh(target, cmd, env_vars=None, timeout_sec=30):
         clean_v_escaped = clean_v.replace("'", "'\\''")
         env_prefix += f"export {clean_k}='{clean_v_escaped}'; "
 
-    full_cmd = f"{env_prefix}{cmd}"
+    # Provide non-interactive sudo wrapper via SUDO_ASKPASS + bash -c so `sudo ...` and `| bash` installers work without a TTY or clobbering stdin
+    if password and user and user != "root":
+        sudo_pass_esc = str(password).replace("'", "'\\''")
+        env_prefix += (
+            f"export __DASHBOARD_SUDO_PASS='{sudo_pass_esc}'; "
+            "__ap=$(mktemp); "
+            "printf '#!/bin/sh\\nprintf \"%%s\\\\n\" \"$__DASHBOARD_SUDO_PASS\"\\n' > \"$__ap\"; "
+            "chmod 700 \"$__ap\"; "
+            "export SUDO_ASKPASS=\"$__ap\"; "
+            "trap 'rm -f \"$__ap\"' EXIT; "
+            "sudo() { if [ \"$1\" = \"-n\" ]; then command sudo \"$@\"; else command sudo -A \"$@\"; fi; }; "
+            "export -f sudo; "
+        )
+        full_cmd = "bash -c '" + f"{env_prefix}{cmd}".replace("'", "'\\''") + "'"
+    else:
+        full_cmd = f"{env_prefix}{cmd}"
 
     try:
         connect_kwargs = {

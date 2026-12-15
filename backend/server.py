@@ -23,7 +23,7 @@ from .lint_engine import (
     lint_lab, lint_content_markdown, check_content_parity,
     check_continuity, search_impact
 )
-from .run_engine import run_lab, test_target_connection
+from .run_engine import run_lab, test_target_connection, test_nusactl_login
 from .reports import (
     generate_lab_report_markdown, generate_audit_document_markdown,
     generate_junit_xml
@@ -1187,6 +1187,46 @@ class AppRequestHandler(BaseHTTPRequestHandler):
 
             conn.close()
             res = test_target_connection(host=host, port=port, user=user, password=password)
+            self._send_json(res)
+            return
+
+        # Test nusactl Login on Target VM
+        if path == "/api/v1/targets/test-nusactl-login":
+            host = body.get("host")
+            port = body.get("port", 22)
+            user = body.get("user")
+            password = body.get("password")
+            nusa_user = body.get("nusactl_username", "")
+            nusa_pass = body.get("nusactl_password", "")
+            target_id = body.get("target_id")
+            auth_ref = None
+
+            if target_id:
+                c.execute("SELECT * FROM targets WHERE id = ?", (target_id,))
+                t_row = c.fetchone()
+                if t_row:
+                    t_dict = dict(t_row)
+                    host = host or t_dict.get("host")
+                    port = port or t_dict.get("port", 22)
+                    user = user or t_dict.get("user")
+                    if not password:
+                        password = t_dict.get("password", "")
+                    auth_ref = t_dict.get("auth_ref")
+                    if not nusa_user:
+                        nusa_user = t_dict.get("nusactl_username", "")
+                    if not nusa_pass:
+                        nusa_pass = t_dict.get("nusactl_password", "")
+
+            conn.close()
+            res = test_nusactl_login(
+                host=host,
+                port=port,
+                user=user,
+                password=password,
+                auth_ref=auth_ref,
+                nusactl_username=nusa_user,
+                nusactl_password=nusa_pass,
+            )
             self._send_json(res)
             return
 

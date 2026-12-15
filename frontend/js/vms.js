@@ -72,6 +72,11 @@ async function renderTestVMs() {
                   </button>
                 </div>
               </div>
+              <div class="flex justify-end">
+                <button type="button" class="btn btn-xs btn-light" onclick="testInputNusactlLogin()">
+                  <i class="ki-filled ki-entrance-left me-1"></i> Test nusactl Login
+                </button>
+              </div>
             </div>
 
             <div class="card p-3 bg-light-active">
@@ -157,14 +162,16 @@ async function renderTestVMs() {
                     </div>
                   </div>
 
-                  <div class="card-footer flex justify-end gap-2">
+                  <div class="card-footer flex flex-wrap justify-end gap-2">
                     <button class="btn btn-xs btn-light" onclick="testExistingVMConnection('${t.id}')">Test SSH Ping</button>
+                    <button class="btn btn-xs btn-light" onclick="testExistingNusactlLogin('${t.id}')">Test nusactl Login</button>
                     <button class="btn btn-xs btn-light" onclick="editExistingVM('${t.id}')">
                       <i class="ki-filled ki-pencil me-1"></i> Edit
                     </button>
                     <button class="btn btn-xs btn-primary" onclick="setActiveTargetVM('${t.id}')">Set Active Target</button>
                     <button class="btn btn-xs btn-danger btn-outline" onclick="deleteTargetVM('${t.id}')">Delete</button>
                   </div>
+                  <div id="vmNusactlResult-${t.id}" class="px-5 pb-4" style="display: none;"></div>
                 </div>
               `).join('')}
             </div>
@@ -319,6 +326,85 @@ async function testExistingVMConnection(targetId) {
   }
 }
 
+async function testInputNusactlLogin() {
+  const host = document.getElementById("vmHostInput").value.trim();
+  const port = document.getElementById("vmPortInput").value.trim() || 22;
+  const user = document.getElementById("vmUserInput").value.trim();
+  const pass = document.getElementById("vmPassInput").value;
+  const nusaUser = document.getElementById("vmNusaUserInput").value.trim();
+  const nusaPass = document.getElementById("vmNusaPassInput").value;
+
+  if (!host || !user) {
+    alert("Please enter both Host IP and SSH Username first.");
+    return;
+  }
+  if (!nusaUser) {
+    alert("Please enter nusactl Username.");
+    return;
+  }
+
+  const banner = document.getElementById("connectionStatusBanner");
+  banner.style.display = "block";
+  banner.innerHTML = `<div class="card p-5" style="border-left: 3px solid #38bdf8;">Testing nusactl login for ${escapeHtml(nusaUser)} on ${escapeHtml(user)}@${escapeHtml(host)}:${escapeHtml(String(port))}...</div>`;
+
+  try {
+    const res = await fetch(`${API_BASE}/targets/test-nusactl-login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        target_id: appState.editingTargetId || null,
+        host,
+        port,
+        user,
+        password: pass,
+        nusactl_username: nusaUser,
+        nusactl_password: nusaPass
+      })
+    });
+    const data = await res.json();
+    const outBlock = data.output
+      ? `<pre class="kt-terminal p-2 mt-2 text-2xs" style="max-height: 120px; overflow-y: auto;">${escapeHtml(data.output)}</pre>`
+      : "";
+    if (data.status === "ok") {
+      banner.innerHTML = `<div class="card p-5" style="border-left: 3px solid #4ade80; color: #4ade80;"><i class="ki-filled ki-check me-1"></i> ${escapeHtml(data.message)}${outBlock}</div>`;
+    } else {
+      banner.innerHTML = `<div class="card p-5" style="border-left: 3px solid #ef4444; color: #ef4444;"><i class="ki-filled ki-cross me-1"></i> ${escapeHtml(data.message)}${outBlock}</div>`;
+    }
+  } catch (e) {
+    banner.innerHTML = `<div class="card p-5" style="border-left: 3px solid #ef4444; color: #ef4444;">nusactl login test failed: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+async function testExistingNusactlLogin(targetId) {
+  const resultBox = document.getElementById(`vmNusactlResult-${targetId}`);
+  if (resultBox) {
+    resultBox.style.display = "block";
+    resultBox.innerHTML = `<div class="card p-3 text-xs" style="border-left: 3px solid #38bdf8;">Testing nusactl login on target VM...</div>`;
+  }
+  try {
+    const res = await fetch(`${API_BASE}/targets/test-nusactl-login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target_id: targetId })
+    });
+    const data = await res.json();
+    const outBlock = data.output
+      ? `<pre class="kt-terminal p-2.5 mt-2 text-2xs" style="max-height: 140px; overflow-y: auto; white-space: pre-wrap;">${escapeHtml(data.output)}</pre>`
+      : "";
+    if (resultBox) {
+      if (data.status === "ok") {
+        resultBox.innerHTML = `<div class="card p-3 text-xs" style="border-left: 3px solid #4ade80; color: #4ade80;"><i class="ki-filled ki-check me-1"></i> ${escapeHtml(data.message)}${outBlock}</div>`;
+      } else {
+        resultBox.innerHTML = `<div class="card p-3 text-xs" style="border-left: 3px solid #ef4444; color: #ef4444;"><i class="ki-filled ki-cross me-1"></i> ${escapeHtml(data.message)}${outBlock}</div>`;
+      }
+    }
+  } catch (e) {
+    if (resultBox) {
+      resultBox.innerHTML = `<div class="card p-3 text-xs" style="border-left: 3px solid #ef4444; color: #ef4444;">Error testing nusactl login: ${escapeHtml(e.message)}</div>`;
+    }
+  }
+}
+
 async function saveTestVM() {
   const name = document.getElementById("vmNameInput").value.trim() || "Testing VM";
   const host = document.getElementById("vmHostInput").value.trim();
@@ -367,6 +453,85 @@ async function saveTestVM() {
     }
   } catch (e) {
     alert(`Error: ${e.message}`);
+  }
+}
+
+async function testInputNusactlLogin() {
+  const host = document.getElementById("vmHostInput").value.trim();
+  const port = document.getElementById("vmPortInput").value.trim() || 22;
+  const user = document.getElementById("vmUserInput").value.trim();
+  const pass = document.getElementById("vmPassInput").value;
+  const nusaUser = document.getElementById("vmNusaUserInput").value.trim();
+  const nusaPass = document.getElementById("vmNusaPassInput").value;
+
+  if (!host || !user) {
+    alert("Please enter both Host IP and SSH Username first.");
+    return;
+  }
+  if (!nusaUser) {
+    alert("Please enter nusactl Username.");
+    return;
+  }
+
+  const banner = document.getElementById("connectionStatusBanner");
+  banner.style.display = "block";
+  banner.innerHTML = `<div class="card p-5" style="border-left: 3px solid #38bdf8;">Testing nusactl login for ${escapeHtml(nusaUser)} on ${escapeHtml(user)}@${escapeHtml(host)}:${escapeHtml(String(port))}...</div>`;
+
+  try {
+    const res = await fetch(`${API_BASE}/targets/test-nusactl-login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        target_id: appState.editingTargetId || null,
+        host,
+        port,
+        user,
+        password: pass,
+        nusactl_username: nusaUser,
+        nusactl_password: nusaPass
+      })
+    });
+    const data = await res.json();
+    const outBlock = data.output
+      ? `<pre class="kt-terminal p-2 mt-2 text-2xs" style="max-height: 120px; overflow-y: auto;">${escapeHtml(data.output)}</pre>`
+      : "";
+    if (data.status === "ok") {
+      banner.innerHTML = `<div class="card p-5" style="border-left: 3px solid #4ade80; color: #4ade80;"><i class="ki-filled ki-check me-1"></i> ${escapeHtml(data.message)}${outBlock}</div>`;
+    } else {
+      banner.innerHTML = `<div class="card p-5" style="border-left: 3px solid #ef4444; color: #ef4444;"><i class="ki-filled ki-cross me-1"></i> ${escapeHtml(data.message)}${outBlock}</div>`;
+    }
+  } catch (e) {
+    banner.innerHTML = `<div class="card p-5" style="border-left: 3px solid #ef4444; color: #ef4444;">nusactl login test failed: ${escapeHtml(e.message)}</div>`;
+  }
+}
+
+async function testExistingNusactlLogin(targetId) {
+  const resultBox = document.getElementById(`vmNusactlResult-${targetId}`);
+  if (resultBox) {
+    resultBox.style.display = "block";
+    resultBox.innerHTML = `<div class="card p-3 text-xs" style="border-left: 3px solid #38bdf8;">Testing nusactl login on target VM...</div>`;
+  }
+  try {
+    const res = await fetch(`${API_BASE}/targets/test-nusactl-login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target_id: targetId })
+    });
+    const data = await res.json();
+    const outBlock = data.output
+      ? `<pre class="kt-terminal p-2.5 mt-2 text-2xs" style="max-height: 140px; overflow-y: auto; white-space: pre-wrap;">${escapeHtml(data.output)}</pre>`
+      : "";
+    if (resultBox) {
+      if (data.status === "ok") {
+        resultBox.innerHTML = `<div class="card p-3 text-xs" style="border-left: 3px solid #4ade80; color: #4ade80;"><i class="ki-filled ki-check me-1"></i> ${escapeHtml(data.message)}${outBlock}</div>`;
+      } else {
+        resultBox.innerHTML = `<div class="card p-3 text-xs" style="border-left: 3px solid #ef4444; color: #ef4444;"><i class="ki-filled ki-cross me-1"></i> ${escapeHtml(data.message)}${outBlock}</div>`;
+      }
+    }
+  } catch (e) {
+    if (resultBox) {
+      resultBox.innerHTML = `<div class="card p-3 text-xs" style="border-left: 3px solid #ef4444; color: #ef4444;">Error testing nusactl login: ${escapeHtml(e.message)}</div>`;
+    }
   }
 }
 

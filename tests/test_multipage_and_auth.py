@@ -185,6 +185,112 @@ class TestMultipageAndAuth(unittest.TestCase):
         )
         self.assertEqual(status, 200)
 
+    def test_vm_nusactl_login_endpoint(self):
+        from unittest.mock import patch
+
+        admin_headers = {"X-User-Role": "Admin", "X-User-Id": "admin"}
+        status, _, raw = self._request(
+            "POST",
+            "/api/v1/targets",
+            {
+                "name": "Nusactl Test VM",
+                "host": "10.0.0.60",
+                "port": 22,
+                "user": "nusa",
+                "password": "ssh-password",
+                "nusactl_username": "student1",
+                "nusactl_password": "nusa-secret-password",
+                "modifiable": True,
+            },
+            headers=admin_headers,
+        )
+        self.assertIn(status, (200, 201), raw)
+        target_id = json.loads(raw)["id"]
+
+        with patch("backend.server.test_nusactl_login") as mock_login:
+            mock_login.return_value = {
+                "status": "ok",
+                "exit_code": 0,
+                "message": "nusactl login succeeded for 'student1'.",
+                "output": "Login successful",
+            }
+            status, _, raw = self._request(
+                "POST",
+                "/api/v1/targets/test-nusactl-login",
+                {"target_id": target_id},
+                headers=admin_headers,
+            )
+            self.assertEqual(status, 200, raw)
+            resp = json.loads(raw)
+            self.assertEqual(resp["status"], "ok")
+            mock_login.assert_called_once()
+            _, kwargs = mock_login.call_args
+            self.assertEqual(kwargs["nusactl_username"], "student1")
+            self.assertEqual(kwargs["nusactl_password"], "nusa-secret-password")
+
+        self._request("DELETE", f"/api/v1/targets/{target_id}", headers=admin_headers)
+
+    def test_nusactl_login_detects_wrong_credentials_even_on_exit_zero(self):
+        from unittest.mock import MagicMock, patch
+        from backend.run_engine import test_nusactl_login
+
+        chunks = [
+            b"[-] Login to ADINUSA\r\nUsername: ",
+            b"Password: \r\n\x1b[31m[!] Wrong password or username\x1b[0m\r\n",
+        ]
+        mock_chan = MagicMock()
+        mock_chan.recv_ready.side_effect = lambda: len(chunks) > 0
+        mock_chan.recv.side_effect = lambda n: chunks.pop(0)
+        mock_chan.exit_status_ready.return_value = True
+        mock_chan.recv_exit_status.return_value = 0
+
+        mock_stdout = MagicMock()
+        mock_stdout.channel = mock_chan
+
+        with patch("backend.run_engine.paramiko.SSHClient") as mock_ssh_cls:
+            mock_ssh = mock_ssh_cls.return_value
+            mock_ssh.exec_command.return_value = (MagicMock(), mock_stdout, MagicMock())
+            res = test_nusactl_login(
+                host="10.0.0.60",
+                port=22,
+                user="nusa",
+                password="ssh-password",
+                nusactl_username="student1",
+                nusactl_password="wrong-password",
+            )
+            self.assertEqual(res["status"], "error")
+            self.assertIn("[SSH] Connected to nusa@10.0.0.60:22", res["output"])
+            self.assertIn("Wrong password or username", res["output"])
+            self.assertNotIn("wrong-password", res["output"])
+            mock_chan.sendall.assert_any_call(b"student1\n")
+            mock_chan.sendall.assert_any_call(b"wrong-password\n")
+
+    def test_execute_remote_ssh_injects_sudo_askpass(self):
+        from unittest.mock import MagicMock, patch
+        from backend.run_engine import execute_remote_ssh
+
+        target = {
+            "host": "10.0.0.60",
+            "port": 22,
+            "user": "nusa",
+            "password": "ssh-password",
+        }
+        mock_stdout = MagicMock()
+        mock_stdout.read.return_value = b"ok\n"
+        mock_stdout.channel.recv_exit_status.return_value = 0
+        mock_stderr = MagicMock()
+        mock_stderr.read.return_value = b""
+
+        with patch("backend.run_engine.paramiko.SSHClient") as mock_ssh_cls:
+            mock_ssh = mock_ssh_cls.return_value
+            mock_ssh.exec_command.return_value = (MagicMock(), mock_stdout, mock_stderr)
+            code, _, _ = execute_remote_ssh(target, "sudo apt update", timeout_sec=180)
+            self.assertEqual(code, 0)
+            sent_cmd = mock_ssh.exec_command.call_args[0][0]
+            self.assertIn("SUDO_ASKPASS", sent_cmd)
+            self.assertIn("sudo -A", sent_cmd)
+            self.assertIn("export -f sudo", sent_cmd)
+
 
 if __name__ == "__main__":
     unittest.main()
