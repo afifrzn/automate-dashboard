@@ -412,21 +412,45 @@ pub async fn run_lab_task(
             let mut sim_total = 0i64;
 
             if cr_ref.is_empty() {
-                // Course-only import without manual bash cases: build per-case platform checklist
+                // Course-only import on mock VM: extract all verification items from ### Verifikasi section if present
                 let mut md_titles: Vec<String> = Vec::new();
+                let mut in_verifikasi = false;
                 for line in lab_md.lines() {
                     let t = line.trim();
-                    if let Some(h) = t.strip_prefix("### ").or_else(|| t.strip_prefix("## ")) {
-                        let cleaned = h.trim().replace('[', "(").replace(']', ")");
-                        if !cleaned.is_empty()
-                            && !cleaned.to_lowercase().starts_with("tujuan")
-                            && !cleaned.to_lowercase().starts_with("skenario")
-                        {
-                            md_titles.push(cleaned);
+                    if t.starts_with("### ") || t.starts_with("## ") {
+                        let h_low = t.to_lowercase();
+                        in_verifikasi = h_low.contains("verifikasi") || h_low.contains("verification") || h_low.contains("kriteria");
+                        continue;
+                    }
+                    if in_verifikasi {
+                        if let Some(item) = t.strip_prefix("- ") {
+                            let cleaned = item.trim().trim_end_matches('.').replace('[', "(").replace(']', ")");
+                            if !cleaned.is_empty() {
+                                md_titles.push(cleaned);
+                            }
+                        } else if t == "---" && !md_titles.is_empty() {
+                            break;
                         }
                     }
-                    if md_titles.len() >= 5 {
-                        break;
+                }
+                if md_titles.is_empty() {
+                    for line in lab_md.lines() {
+                        let t = line.trim();
+                        if let Some(h) = t.strip_prefix("### ").or_else(|| t.strip_prefix("## ")) {
+                            let cleaned = h.trim().replace('[', "(").replace(']', ")");
+                            let low = cleaned.to_lowercase();
+                            if !cleaned.is_empty()
+                                && !low.starts_with("persiapan")
+                                && !low.starts_with("tujuan")
+                                && !low.starts_with("objectives")
+                                && !low.starts_with("instruksi")
+                                && !low.starts_with("skenario")
+                                && !low.starts_with("hasil akhir")
+                                && !low.starts_with("verifikasi")
+                            {
+                                md_titles.push(cleaned);
+                            }
+                        }
                     }
                 }
                 if md_titles.is_empty() {
@@ -550,6 +574,7 @@ pub async fn run_lab_task(
     emit("tool_grade_complete", json!({
         "slug": target_grade_slug,
         "cmd": tool_cmd,
+        "simulated": is_mock,
         "exit_code": t_exit,
         "stdout": t_out.trim(),
         "stderr": t_err.trim(),

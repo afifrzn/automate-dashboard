@@ -268,9 +268,10 @@ export default function RunsPage() {
       });
       es.addEventListener("tool_grade_complete", (e) => {
         const p = JSON.parse(e.data);
-        appendLog(`[TOOL GRADER VERDICT: ${p.verdict}] Score: ${p.score}/100 (Exit: ${p.exit_code})`);
+        const simTag = p.simulated ? " [SIMULATED — configure SSH & nusactl password in Test VMs for live ADINUSA CLI]" : "";
+        appendLog(`[TOOL GRADER VERDICT: ${p.verdict}] Score: ${p.score}/100 (Exit: ${p.exit_code})${simTag}`);
         setToolResult({
-          badge: `${p.verdict} (${p.slug})`,
+          badge: `${p.verdict} (${p.slug})${p.simulated ? " [SIM]" : ""}`,
           badgeCls: p.verdict === "PASS" ? "badge badge-xs badge-success badge-outline" : "badge badge-xs badge-danger badge-outline",
           score: `${p.score} / 100`,
           output: p.stdout || p.stderr || "(no output)",
