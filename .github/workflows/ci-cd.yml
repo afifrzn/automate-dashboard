@@ -57,25 +57,25 @@ jobs:
           cargo test
 
   # Optional instant push-based CD when a GitHub Actions Self-Hosted Runner is
-  # registered on the server with Repository Variable USE_SELF_HOSTED_RUNNER=true.
+  # registered on the server with Repository Variable DEPLOY_MODE=self-hosted.
   # Even without a runner, the server's auto-deploy cron polls origin/main and runs
   # scripts/auto-deploy.sh automatically on every push to main.
   deploy_self_hosted:
     name: Deploy to Server (Self-Hosted Runner)
     needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.USE_SELF_HOSTED_RUNNER == 'true'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_MODE == 'self-hosted'
     runs-on: self-hosted
     steps:
       - name: Pull, Build & Restart Service
         run: |
           /home/student/automate-dashboard/scripts/auto-deploy.sh --force
 
-  # Optional SSH-based CD when public SSH secrets are configured
-  # (DEPLOY_SSH_HOST, DEPLOY_SSH_USER, DEPLOY_SSH_KEY).
+  # Optional SSH-based CD when Repository Variable DEPLOY_MODE=ssh and public SSH
+  # secrets are configured (DEPLOY_SSH_HOST, DEPLOY_SSH_USER, DEPLOY_SSH_KEY).
   deploy_ssh:
     name: Deploy to Server (SSH)
     needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.USE_SELF_HOSTED_RUNNER != 'true' && secrets.DEPLOY_SSH_HOST != ''
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_MODE == 'ssh'
     runs-on: ubuntu-latest
     steps:
       - name: Deploy over SSH
