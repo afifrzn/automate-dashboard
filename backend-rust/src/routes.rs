@@ -21,7 +21,6 @@ use uuid::Uuid;
 use crate::ai_agent::{
     extract_instructions_from_lab_md, is_challenge_lab, resolve_lab_markdown,
     resolve_nusactl_grade_slug, run_course_update_agent, run_grading_remediation_agent,
-    synthesize_cases_from_lab_md,
 };
 use crate::auth::{
     create_session, delete_session, extract_auth, log_activity, verify_user_credentials,
@@ -1133,7 +1132,7 @@ pub async fn start_run(
     let lab_val = if (lab_id.is_empty() || matches!(lab_id.as_str(), "custom" | "adhoc" | "ad-hoc")) && custom_lab_md.is_some() {
         let md = custom_lab_md.clone().unwrap_or_default();
         let r_slug = resolve_nusactl_grade_slug(&json!({}), None, grade_slug.as_deref(), Some(&md));
-        let cases = custom_cases.unwrap_or_else(|| synthesize_cases_from_lab_md(&md, Some(&target)));
+        let cases = custom_cases.unwrap_or_default();
         json!({
             "id": format!("adhoc-{}", &Uuid::new_v4().simple().to_string()[..8]),
             "export_id": format!("adhoc-{}", r_slug),

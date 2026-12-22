@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::io::{Cursor, Read};
 use uuid::Uuid;
 
-use crate::ai_agent::{resolve_nusactl_grade_slug, synthesize_cases_from_lab_md};
+use crate::ai_agent::resolve_nusactl_grade_slug;
 use crate::auth::log_activity;
 use crate::models::{row_i64, row_str};
 
@@ -235,6 +235,10 @@ pub async fn fetch_effective_grade_cases(pool: &MySqlPool, lab_id: &str, lab_slu
                 return sib_cases;
             }
         }
+    }
+
+    if only_placeholder {
+        return Vec::new();
     }
 
     direct
@@ -477,19 +481,11 @@ pub async fn import_course_export(
             lid
         };
 
-        let mut cases = lab_obj
+        let cases = lab_obj
             .get("grade")
             .and_then(|v| v.as_array())
             .cloned()
             .unwrap_or_default();
-        let existing_cases_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM grade_cases WHERE lab_id = ?")
-            .bind(&lab_id)
-            .fetch_one(pool)
-            .await
-            .unwrap_or(0);
-        if cases.is_empty() && existing_cases_count == 0 && !lab_md.is_empty() {
-            cases = synthesize_cases_from_lab_md(&lab_md, None);
-        }
 
         if !cases.is_empty() {
             let _ = sqlx::query("DELETE FROM grade_cases WHERE lab_id = ?")

@@ -622,7 +622,9 @@ export default function RunsPage() {
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {passedManual.length === 0 ? (
-                    <span className="text-xs text-gray-500">None yet</span>
+                    <span className="text-xs text-gray-500">
+                      {manualCases.length === 0 ? "No manual bash cases (using nusactl grade)" : "None"}
+                    </span>
                   ) : (
                     passedManual.map((c) => (
                       <span key={c.case_index} className="badge badge-xs badge-success badge-outline">

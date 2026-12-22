@@ -8,7 +8,7 @@ use uuid::Uuid;
 use crate::ai_agent::{
     eval_and_update_case, execute_lab_instructions_agent, is_challenge_lab,
     resolve_lab_markdown, resolve_nusactl_grade_slug, extract_instructions_from_lab_md,
-    synthesize_cases_from_lab_md, synthesize_fix_for_unsolved_case,
+    synthesize_fix_for_unsolved_case,
 };
 use crate::models::{row_bool, row_i64, row_str, AppState, TargetRecord};
 use crate::ssh::{compute_verdict, execute_remote_ssh, redact_text, truncate_output};
@@ -164,11 +164,7 @@ pub async fn run_lab_task(
         Some(&lab_md),
     );
 
-    let mut cases = lab.get("grade").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-    if cases.is_empty() && !lab_md.is_empty() {
-        cases = synthesize_cases_from_lab_md(&lab_md, Some(&target));
-        lab["grade"] = json!(cases);
-    }
+    let cases = lab.get("grade").and_then(|v| v.as_array()).cloned().unwrap_or_default();
 
     // STAGE 1: Baseline Pre-Grade
     let mut pre_verdict = "FAIL".to_string();
@@ -404,13 +400,21 @@ pub async fn run_lab_task(
             let mut sim_total = 0i64;
 
             if cr_ref.is_empty() {
-                sim_total = 1;
-                if can_pass_all {
-                    sim_passed = 1;
-                    case_lines.push("    => case 1 - Verify lab environment & task completion [✓]".to_string());
+                // Course-only import (no manual bash cases): do not synthesize fake case names
+                let out = if can_pass_all {
+                    format!(
+                        "[-] Grading lab -> {}\n[✓] Yeay! you're completed the task\n[-] Score -> 100",
+                        target_grade_slug
+                    )
                 } else {
-                    case_lines.push("    => case 1 - Verify lab environment & task completion [x]".to_string());
-                }
+                    format!(
+                        "[-] Grading lab -> {}\n[x] Oh no! You didn't complete the task\n[-] Score -> 0",
+                        target_grade_slug
+                    )
+                };
+                let ec = if can_pass_all { 0 } else { 1 };
+                let (tv, ts, tc, tp, tf) = parse_nusactl_output(&out, ec);
+                return (ec, out, String::new(), tv, ts, tc, tp, tf);
             } else {
                 for (idx, r) in cr_ref.iter().enumerate() {
                     sim_total += 1;

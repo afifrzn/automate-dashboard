@@ -68,6 +68,13 @@ pub async fn init_db(pool: &MySqlPool) -> Result<(), sqlx::Error> {
         }
     }
 
+    // Remove any legacy synthesized placeholder cases so course-only imports use nusactl grade directly
+    let _ = sqlx::query(
+        "DELETE FROM grade_cases WHERE cmd = 'cd ~ && echo \"READY\"' OR name = 'case 1 - Memeriksa kesiapan lingkungan lab'"
+    )
+    .execute(pool)
+    .await;
+
     Ok(())
 }
 
