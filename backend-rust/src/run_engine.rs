@@ -18,33 +18,6 @@ pub fn parse_nusactl_output(raw_out: &str, exit_code: i32) -> (String, i64, Vec<
     let clean = re_ansi.replace_all(raw_out, "").to_string();
     let lower = clean.to_lowercase();
 
-    let has_f = lower.contains("oh no")
-        || lower.contains("didn't complete")
-        || lower.contains("didnt complete")
-        || lower.contains("score -> 0")
-        || lower.contains("score: 0")
-        || lower.contains("[x]")
-        || lower.contains("fail")
-        || exit_code != 0;
-
-    let has_p = lower.contains("100%")
-        || lower.contains("all checks passed")
-        || lower.contains("score -> 100")
-        || lower.contains("score: 100")
-        || lower.contains("congratulation")
-        || lower.contains("selamat")
-        || (exit_code == 0 && lower.contains("passed") && !has_f);
-
-    let verdict = if has_p && !has_f {
-        "PASS".to_string()
-    } else if has_f {
-        "FAIL".to_string()
-    } else if exit_code == 0 {
-        "PASS".to_string()
-    } else {
-        "FAIL".to_string()
-    };
-
     let mut cases = Vec::new();
     let mut passed = Vec::new();
     let mut failed = Vec::new();
@@ -52,10 +25,11 @@ pub fn parse_nusactl_output(raw_out: &str, exit_code: i32) -> (String, i64, Vec<
 
     for cap in re_case.captures_iter(&clean) {
         let desc = cap[1].trim().to_string();
-        let num: i64 = cap[2].parse().unwrap_or(1);
+        let num: i64 = cap[2].parse().unwrap_or((cases.len() + 1) as i64);
         let mark = cap[3].trim().to_string();
-        let pass_tok = ["✓", "v", "V", "OK", "ok", "pass", "PASS"].iter().any(|s| mark.contains(s));
-        let fail_tok = ["x", "X", "FAIL", "!"].iter().any(|f| mark.contains(f));
+        let mark_lower = mark.to_lowercase();
+        let pass_tok = ["✓", "✔", "v", "ok", "pass"].iter().any(|s| mark_lower.contains(s));
+        let fail_tok = ["x", "✗", "✘", "fail", "!", "err"].iter().any(|f| mark_lower.contains(f));
         let is_pass = pass_tok && !fail_tok;
         cases.push(json!({
             "case_index": num,
@@ -70,11 +44,42 @@ pub fn parse_nusactl_output(raw_out: &str, exit_code: i32) -> (String, i64, Vec<
         }
     }
 
-    let score = Regex::new(r"(?i)Score\s*(?:->|[:=])\s*(\d+)")
+    let score_opt = Regex::new(r"(?i)Score\s*(?:->|[:=])\s*(\d+)")
         .unwrap()
         .captures(&clean)
-        .and_then(|c| c[1].parse::<i64>().ok())
-        .unwrap_or(if verdict == "PASS" { 100 } else { 0 });
+        .and_then(|c| c[1].parse::<i64>().ok());
+
+    let has_f = !failed.is_empty()
+        || lower.contains("oh no")
+        || lower.contains("didn't complete")
+        || lower.contains("didnt complete")
+        || lower.contains("score -> 0")
+        || lower.contains("score: 0")
+        || lower.contains("[x]")
+        || lower.contains("[fail]")
+        || exit_code != 0;
+
+    let has_p = score_opt == Some(100)
+        || lower.contains("100%")
+        || lower.contains("all checks passed")
+        || lower.contains("congratulation")
+        || lower.contains("selamat")
+        || lower.contains("completed the task")
+        || (exit_code == 0 && lower.contains("passed") && !has_f);
+
+    let verdict = if !failed.is_empty() {
+        "FAIL".to_string()
+    } else if has_p && !has_f {
+        "PASS".to_string()
+    } else if has_f {
+        "FAIL".to_string()
+    } else if exit_code == 0 {
+        "PASS".to_string()
+    } else {
+        "FAIL".to_string()
+    };
+
+    let score = score_opt.unwrap_or(if verdict == "PASS" { 100 } else { 0 });
 
     (verdict, score, cases, passed, failed)
 }
@@ -391,31 +396,110 @@ pub async fn run_lab_task(
 
     let eval_tool = |retry_solved: bool, cr_ref: &[Value]| -> (i32, String, String, String, i64, Vec<Value>, Vec<i64>, Vec<i64>) {
         if is_mock {
-            if (should_follow || matches!(state.as_str(), "solved" | "final") || retry_solved) && cr_ref.iter().all(|r| r["verdict"] == "PASS") {
-                let out = format!("[-] Grading lab -> {}\n[✓] Yeay! you're completed the task\n[-] Score -> 100", target_grade_slug);
-                return (0, out, String::new(), "PASS".to_string(), 100, Vec::new(), Vec::new(), Vec::new());
+            let can_pass_all = (should_follow || matches!(state.as_str(), "solved" | "final") || retry_solved)
+                && cr_ref.iter().all(|r| r["verdict"] == "PASS");
+
+            let mut case_lines = Vec::new();
+            let mut sim_passed = 0i64;
+            let mut sim_total = 0i64;
+
+            if cr_ref.is_empty() {
+                sim_total = 1;
+                if can_pass_all {
+                    sim_passed = 1;
+                    case_lines.push("    => case 1 - Verify lab environment & task completion [✓]".to_string());
+                } else {
+                    case_lines.push("    => case 1 - Verify lab environment & task completion [x]".to_string());
+                }
             } else {
-                let out = format!("[-] Grading lab -> {}\n[x] Oh no! You didn't complete the task\n[-] Score -> 0", target_grade_slug);
-                return (1, out, String::new(), "FAIL".to_string(), 0, Vec::new(), Vec::new(), Vec::new());
+                for (idx, r) in cr_ref.iter().enumerate() {
+                    sim_total += 1;
+                    let c_idx = r.get("case_index").and_then(|v| v.as_i64()).unwrap_or((idx + 1) as i64);
+                    let raw_name = r.get("name").and_then(|v| v.as_str()).unwrap_or("check").trim();
+                    let formatted_name = if raw_name.to_lowercase().starts_with("case") {
+                        raw_name.to_string()
+                    } else {
+                        format!("case {} - {}", c_idx, raw_name)
+                    };
+                    let ok = if retry_solved {
+                        r["verdict"] == "PASS"
+                    } else {
+                        r["verdict"] == "PASS" && (should_follow || matches!(state.as_str(), "solved" | "final" | "near-miss"))
+                    };
+                    if ok {
+                        sim_passed += 1;
+                    }
+                    case_lines.push(format!("    => {} [{}]", formatted_name, if ok { "✓" } else { "x" }));
+                }
+            }
+
+            let sim_score = if sim_total > 0 { (sim_passed * 100) / sim_total } else { 0 };
+            let all_ok = sim_total > 0 && sim_passed == sim_total;
+            let summary_line = if all_ok {
+                "[✓] Yeay! you're completed the task"
+            } else {
+                "[x] Oh no! You didn't complete the task"
+            };
+            let ec = if all_ok { 0 } else { 1 };
+            let out = format!(
+                "[-] Grading lab -> {}\n{}\n{}\n[-] Score -> {}",
+                target_grade_slug,
+                case_lines.join("\n"),
+                summary_line,
+                sim_score
+            );
+            let (tv, ts, tc, tp, tf) = parse_nusactl_output(&out, ec);
+            return (ec, out, String::new(), tv, ts, tc, tp, tf);
+        }
+
+        let (ec, tout, terr) = execute_remote_ssh(&target, &tool_cmd, &effective_vars, 60);
+        let (tv, ts, mut tc, mut tp, mut tf) = parse_nusactl_output(&tout, ec);
+        if tc.is_empty() && (!tout.trim().is_empty() || ec == 0) {
+            let synth_name = format!("case 1 - Platform grade ({}) score {}", target_grade_slug, ts);
+            tc.push(json!({
+                "case_index": 1,
+                "name": synth_name,
+                "verdict": tv,
+                "mark": if tv == "PASS" { "✓" } else { "x" }
+            }));
+            if tv == "PASS" {
+                tp.push(1);
+            } else {
+                tf.push(1);
             }
         }
-        let (ec, tout, terr) = execute_remote_ssh(&target, &tool_cmd, &effective_vars, 60);
-        let (tv, ts, tc, tp, tf) = parse_nusactl_output(&tout, ec);
         (ec, redact_text(&tout), redact_text(&terr), tv, ts, tc, tp, tf)
     };
 
-    let t_copy = target.clone();
-    let v_copy = effective_vars.clone();
-    let tcmd_copy = tool_cmd.clone();
     let cr_clone = case_results.clone();
     let (mut t_exit, t_out, t_err, mut t_verdict, mut t_score, mut t_cases, mut t_passed, mut t_failed) = if is_mock {
         eval_tool(false, &cr_clone)
     } else {
-        let (ec, tout, terr) = tokio::task::spawn_blocking(move || execute_remote_ssh(&t_copy, &tcmd_copy, &v_copy, 60))
-            .await
-            .unwrap_or((1, String::new(), String::new()));
-        let (tv, ts, tc, tp, tf) = parse_nusactl_output(&tout, ec);
-        (ec, redact_text(&tout), redact_text(&terr), tv, ts, tc, tp, tf)
+        let t_copy = target.clone();
+        let v_copy = effective_vars.clone();
+        let tcmd_copy = tool_cmd.clone();
+        let slug_copy = target_grade_slug.clone();
+        tokio::task::spawn_blocking(move || {
+            let (ec, tout, terr) = execute_remote_ssh(&t_copy, &tcmd_copy, &v_copy, 60);
+            let (tv, ts, mut tc, mut tp, mut tf) = parse_nusactl_output(&tout, ec);
+            if tc.is_empty() && (!tout.trim().is_empty() || ec == 0) {
+                let synth_name = format!("case 1 - Platform grade ({}) score {}", slug_copy, ts);
+                tc.push(json!({
+                    "case_index": 1,
+                    "name": synth_name,
+                    "verdict": tv,
+                    "mark": if tv == "PASS" { "✓" } else { "x" }
+                }));
+                if tv == "PASS" {
+                    tp.push(1);
+                } else {
+                    tf.push(1);
+                }
+            }
+            (ec, redact_text(&tout), redact_text(&terr), tv, ts, tc, tp, tf)
+        })
+        .await
+        .unwrap_or((1, String::new(), String::new(), "FAIL".to_string(), 0, Vec::new(), Vec::new(), Vec::new()))
     };
 
     emit("tool_grade_complete", json!({
@@ -481,19 +565,39 @@ pub async fn run_lab_task(
             let tc = target.clone();
             let vc = effective_vars.clone();
             let tcc = tool_cmd.clone();
-            let (ec, tout, terr) = tokio::task::spawn_blocking(move || execute_remote_ssh(&tc, &tcc, &vc, 60))
+            let (ec, tout, _terr) = tokio::task::spawn_blocking(move || execute_remote_ssh(&tc, &tcc, &vc, 60))
                 .await
                 .unwrap_or((1, String::new(), String::new()));
-            let (tv, ts, tcs, tp, tf) = parse_nusactl_output(&tout, ec);
+            let (tv, ts, mut tcs, mut tp, mut tf) = parse_nusactl_output(&tout, ec);
+            if tcs.is_empty() && (!tout.trim().is_empty() || ec == 0) {
+                tcs.push(json!({
+                    "case_index": 1,
+                    "name": format!("case 1 - Platform grade ({}) score {}", target_grade_slug, ts),
+                    "verdict": tv,
+                    "mark": if tv == "PASS" { "✓" } else { "x" }
+                }));
+                if tv == "PASS" {
+                    tp.push(1);
+                } else {
+                    tf.push(1);
+                }
+            }
             t_exit = ec;
-
             t_verdict = tv;
             t_score = ts;
             t_cases = tcs;
             t_passed = tp;
             t_failed = tf;
             emit("ai_nusactl_validation_complete", json!({
-                "attempt": attempt, "slug": target_grade_slug, "cmd": tool_cmd, "verdict": t_verdict, "score": t_score,
+                "attempt": attempt,
+                "slug": target_grade_slug,
+                "cmd": tool_cmd,
+                "stdout": redact_text(&tout).trim(),
+                "verdict": t_verdict,
+                "score": t_score,
+                "cases": t_cases,
+                "passed_cases": t_passed,
+                "failed_cases": t_failed,
                 "status": if t_verdict == "PASS" { "SOLVED" } else { "UNSOLVED" }
             }));
         }

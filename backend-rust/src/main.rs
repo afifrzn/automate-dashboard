@@ -161,6 +161,14 @@ mod tests {
         assert_eq!(cases.len(), 1);
         assert_eq!(passed, vec![1]);
         assert!(failed.is_empty());
+
+        let out_partial = "[-] Grading lab -> k3d-005-1\n    => case 1 - Pod check [✓]\n    => case 2 - Pod must not fail [x]\n[-] Score -> 50";
+        let (v2, s2, c2, p2, f2) = run_engine::parse_nusactl_output(out_partial, 1);
+        assert_eq!(v2, "FAIL");
+        assert_eq!(s2, 50);
+        assert_eq!(c2.len(), 2);
+        assert_eq!(p2, vec![1]);
+        assert_eq!(f2, vec![2]);
     }
 
     #[test]

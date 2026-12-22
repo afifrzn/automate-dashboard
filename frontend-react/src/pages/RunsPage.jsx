@@ -38,6 +38,7 @@ export default function RunsPage() {
     badgeCls: "badge badge-xs badge-outline",
     score: "-",
     output: "nusactl output preview will appear here upon Stage 4 completion...",
+    cases: [],
     passed: [],
     failed: [],
   });
@@ -180,6 +181,7 @@ export default function RunsPage() {
       badgeCls: "badge badge-xs badge-info",
       score: "-",
       output: "Awaiting Stage 4 execution...",
+      cases: [],
       passed: [],
       failed: [],
     });
@@ -272,6 +274,7 @@ export default function RunsPage() {
           badgeCls: p.verdict === "PASS" ? "badge badge-xs badge-success badge-outline" : "badge badge-xs badge-danger badge-outline",
           score: `${p.score} / 100`,
           output: p.stdout || p.stderr || "(no output)",
+          cases: p.cases || [],
           passed: p.passed_cases || [],
           failed: p.failed_cases || [],
         });
@@ -283,6 +286,15 @@ export default function RunsPage() {
       es.addEventListener("ai_nusactl_validation_complete", (e) => {
         const p = JSON.parse(e.data);
         appendLog(`[AI NUSACTL VALIDATION: ${p.verdict}] Score: ${p.score}/100 Status: ${p.status}`);
+        setToolResult((prev) => ({
+          badge: `${p.verdict} (${p.slug || prev.badge})`,
+          badgeCls: p.verdict === "PASS" ? "badge badge-xs badge-success badge-outline" : "badge badge-xs badge-danger badge-outline",
+          score: `${p.score} / 100`,
+          output: p.stdout || prev.output,
+          cases: Array.isArray(p.cases) ? p.cases : prev.cases,
+          passed: Array.isArray(p.passed_cases) ? p.passed_cases : prev.passed,
+          failed: Array.isArray(p.failed_cases) ? p.failed_cases : prev.failed,
+        }));
       });
       es.addEventListener("pipeline_complete", (e) => {
         const p = JSON.parse(e.data);
@@ -290,6 +302,16 @@ export default function RunsPage() {
       });
       es.addEventListener("run_complete", (e) => {
         const p = JSON.parse(e.data);
+        if (p.tool_grade) {
+          setToolResult((prev) => ({
+            ...prev,
+            badgeCls: p.tool_grade.verdict === "PASS" ? "badge badge-xs badge-success badge-outline" : "badge badge-xs badge-danger badge-outline",
+            score: `${p.tool_grade.score} / 100`,
+            cases: Array.isArray(p.tool_grade.cases) && p.tool_grade.cases.length > 0 ? p.tool_grade.cases : prev.cases,
+            passed: Array.isArray(p.tool_grade.passed_cases) ? p.tool_grade.passed_cases : prev.passed,
+            failed: Array.isArray(p.tool_grade.failed_cases) ? p.tool_grade.failed_cases : prev.failed,
+          }));
+        }
         setLiveBadge({
           text: p.lab_verdict,
           cls: p.lab_verdict === "PASS" ? "badge badge-sm badge-success badge-outline" : "badge badge-sm badge-danger badge-outline",
@@ -670,8 +692,10 @@ export default function RunsPage() {
                   {toolResult.passed.length === 0 ? (
                     <span className="text-xs text-gray-500">None yet</span>
                   ) : (
-                    toolResult.passed.map((name, i) => (
-                      <span key={i} className="badge badge-xs badge-success badge-outline">{name}</span>
+                    toolResult.passed.map((num, i) => (
+                      <span key={i} className="badge badge-xs badge-success badge-outline">
+                        Case {num}
+                      </span>
                     ))
                   )}
                 </div>
@@ -685,13 +709,27 @@ export default function RunsPage() {
                   {toolResult.failed.length === 0 ? (
                     <span className="text-xs text-gray-500">None</span>
                   ) : (
-                    toolResult.failed.map((name, i) => (
-                      <span key={i} className="badge badge-xs badge-danger badge-outline">{name}</span>
+                    toolResult.failed.map((num, i) => (
+                      <span key={i} className="badge badge-xs badge-danger badge-outline">
+                        Case {num}
+                      </span>
                     ))
                   )}
                 </div>
               </div>
             </div>
+            {toolResult.cases && toolResult.cases.length > 0 && (
+              <div className="kt-terminal overflow-y-auto p-2" style={{ maxHeight: 160 }}>
+                {toolResult.cases.map((c, idx) => (
+                  <div key={idx} className="p-2 border-b border-gray-800 text-xs flex justify-between items-center gap-2">
+                    <span>{c.name}</span>
+                    <span className={c.verdict === "PASS" ? "text-success font-bold" : "text-danger font-bold"}>
+                      [{c.verdict}]
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="kt-terminal p-3 overflow-y-auto" style={{ maxHeight: 160, whiteSpace: "pre-wrap" }}>
               {toolResult.output}
             </div>
