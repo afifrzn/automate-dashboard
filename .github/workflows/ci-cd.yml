@@ -1,0 +1,91 @@
+name: CI/CD — Build, Test & Auto-Deploy
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: automate-dashboard-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    name: Build & Test (React + Rust)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend-react/package-lock.json
+
+      - name: Install & Build React Frontend
+        working-directory: frontend-react
+        run: |
+          npm ci
+          npm run build
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            backend-rust/target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('backend-rust/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Check & Test Rust Backend
+        working-directory: backend-rust
+        run: |
+          cargo check --all-targets
+          cargo test
+
+  # Optional instant push-based CD when a GitHub Actions Self-Hosted Runner is
+  # registered on the server with Repository Variable USE_SELF_HOSTED_RUNNER=true.
+  # Even without a runner, the server's auto-deploy cron polls origin/main and runs
+  # scripts/auto-deploy.sh automatically on every push to main.
+  deploy_self_hosted:
+    name: Deploy to Server (Self-Hosted Runner)
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.USE_SELF_HOSTED_RUNNER == 'true'
+    runs-on: self-hosted
+    steps:
+      - name: Pull, Build & Restart Service
+        run: |
+          /home/student/automate-dashboard/scripts/auto-deploy.sh --force
+
+  # Optional SSH-based CD when public SSH secrets are configured
+  # (DEPLOY_SSH_HOST, DEPLOY_SSH_USER, DEPLOY_SSH_KEY).
+  deploy_ssh:
+    name: Deploy to Server (SSH)
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.USE_SELF_HOSTED_RUNNER != 'true' && secrets.DEPLOY_SSH_HOST != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy over SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.DEPLOY_SSH_HOST }}
+          SSH_USER: ${{ secrets.DEPLOY_SSH_USER || 'student' }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=no "${SSH_USER}@${SSH_HOST}" \
+            "/home/student/automate-dashboard/scripts/auto-deploy.sh --force"
