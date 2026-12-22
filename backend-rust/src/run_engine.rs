@@ -22,8 +22,15 @@ pub fn parse_nusactl_output(raw_out: &str, exit_code: i32) -> (String, i64, Vec<
     let mut passed = Vec::new();
     let mut failed = Vec::new();
     let re_case = Regex::new(r"(?i)=>\s*(case\s*(\d+)[^\[\n]*?)\[\s*([^\]]+?)\s*\]").unwrap();
+    let re_case_fallback = Regex::new(r"(?im)^[^\n]*?(case\s*(\d+)[^\[\n]*?)\[\s*([^\]]+?)\s*\]").unwrap();
 
-    for cap in re_case.captures_iter(&clean) {
+    let captures_vec: Vec<_> = if re_case.is_match(&clean) {
+        re_case.captures_iter(&clean).collect()
+    } else {
+        re_case_fallback.captures_iter(&clean).collect()
+    };
+
+    for cap in captures_vec {
         let desc = cap[1].trim().to_string();
         let num: i64 = cap[2].parse().unwrap_or((cases.len() + 1) as i64);
         let mark = cap[3].trim().to_string();
@@ -138,7 +145,12 @@ pub async fn run_lab_task(
 
     let lab_id = lab.get("id").and_then(|v| v.as_str()).unwrap_or("custom").to_string();
     let course_id = lab.get("course_id").and_then(|v| v.as_str()).unwrap_or("glpc").to_string();
-    let is_mock = matches!(target.host.as_str(), "localhost" | "mock" | "127.0.0.1" | "test-vm") || target.host.is_empty();
+    let is_local_mock_host = matches!(target.host.as_str(), "localhost" | "mock" | "127.0.0.1" | "test-vm") || target.host.is_empty();
+    let has_live_creds = !target.password.trim().is_empty()
+        && !target.nusactl_password.trim().is_empty()
+        && !matches!(target.host.as_str(), "mock" | "test-vm")
+        && !target.host.is_empty();
+    let is_mock = is_local_mock_host && !has_live_creds;
 
     let mut lab_md = lab.get("lab_md").and_then(|v| v.as_str()).unwrap_or("").to_string();
     if lab_md.is_empty() {
@@ -400,21 +412,50 @@ pub async fn run_lab_task(
             let mut sim_total = 0i64;
 
             if cr_ref.is_empty() {
-                // Course-only import (no manual bash cases): do not synthesize fake case names
-                let out = if can_pass_all {
-                    format!(
-                        "[-] Grading lab -> {}\n[✓] Yeay! you're completed the task\n[-] Score -> 100",
-                        target_grade_slug
-                    )
-                } else {
-                    format!(
-                        "[-] Grading lab -> {}\n[x] Oh no! You didn't complete the task\n[-] Score -> 0",
-                        target_grade_slug
-                    )
-                };
-                let ec = if can_pass_all { 0 } else { 1 };
-                let (tv, ts, tc, tp, tf) = parse_nusactl_output(&out, ec);
-                return (ec, out, String::new(), tv, ts, tc, tp, tf);
+                // Course-only import without manual bash cases: build per-case platform checklist
+                let mut md_titles: Vec<String> = Vec::new();
+                for line in lab_md.lines() {
+                    let t = line.trim();
+                    if let Some(h) = t.strip_prefix("### ").or_else(|| t.strip_prefix("## ")) {
+                        let cleaned = h.trim().replace('[', "(").replace(']', ")");
+                        if !cleaned.is_empty()
+                            && !cleaned.to_lowercase().starts_with("tujuan")
+                            && !cleaned.to_lowercase().starts_with("skenario")
+                        {
+                            md_titles.push(cleaned);
+                        }
+                    }
+                    if md_titles.len() >= 5 {
+                        break;
+                    }
+                }
+                if md_titles.is_empty() {
+                    md_titles = vec![
+                        "Verify lab environment configuration".to_string(),
+                        "Verify deployed resources and status".to_string(),
+                        "Verify expected platform grading state".to_string(),
+                    ];
+                }
+                let total_md = md_titles.len();
+                for (idx, title) in md_titles.into_iter().enumerate() {
+                    sim_total += 1;
+                    let ok = if state == "unsolved" && !retry_solved {
+                        false
+                    } else if state == "near-miss" && !retry_solved {
+                        idx + 1 < total_md
+                    } else {
+                        can_pass_all
+                    };
+                    if ok {
+                        sim_passed += 1;
+                    }
+                    case_lines.push(format!(
+                        "    => case {} - {} [{}]",
+                        idx + 1,
+                        title,
+                        if ok { "✓" } else { "x" }
+                    ));
+                }
             } else {
                 for (idx, r) in cr_ref.iter().enumerate() {
                     sim_total += 1;
