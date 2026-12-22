@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { useApp, API_BASE } from "../context/AppContext";
 
 export default function RunsPage() {
-  const { labs, targets, apiFetch, showToast } = useApp();
+  const { courses, selectedCourse, labs, targets, apiFetch, showToast, setShowImportModal } = useApp();
   const [searchParams] = useSearchParams();
   const urlLabId = searchParams.get("lab") || "";
 
@@ -307,7 +307,19 @@ export default function RunsPage() {
   const failedManual = manualCases.filter((c) => c.verdict !== "PASS");
 
   return (
-    <div className="runs-layout-grid">
+    <div className="flex flex-col gap-4">
+      {courses.length === 0 && (
+        <div className="card p-4 flex flex-wrap items-center justify-between gap-3" style={{ borderLeft: "4px solid var(--tw-primary, #1b84ff)" }}>
+          <div className="flex items-center gap-2 text-xs text-gray-700">
+            <i className="ki-filled ki-information text-primary text-base"></i>
+            <span>No courses imported yet. Upload a Course Archive (.zip) or Grading JSON (.json) to populate labs and test cases.</span>
+          </div>
+          <button type="button" className="btn btn-xs btn-primary" onClick={() => setShowImportModal(true)}>
+            <i className="ki-filled ki-cloud-add me-1"></i> Import Course / Grading
+          </button>
+        </div>
+      )}
+      <div className="runs-layout-grid">
       <div className="flex flex-col gap-4">
         <div className="card card-compact">
           <div className="card-header">
@@ -648,11 +660,44 @@ export default function RunsPage() {
             <div className="text-xs font-semibold text-gray-600">Score: {toolResult.score}</div>
           </div>
           <div className="card-body flex flex-col gap-3">
+            <div className="case-badge-grid">
+              <div className="card p-3" style={{ background: "var(--pass-bg)", borderColor: "var(--pass-border)" }}>
+                <div className="flex justify-between items-center mb-1.5">
+                  <span className="text-xs font-semibold text-success">nusactl Cases Passed:</span>
+                  <span className="badge badge-xs badge-success badge-outline">{toolResult.passed.length}</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {toolResult.passed.length === 0 ? (
+                    <span className="text-xs text-gray-500">None yet</span>
+                  ) : (
+                    toolResult.passed.map((name, i) => (
+                      <span key={i} className="badge badge-xs badge-success badge-outline">{name}</span>
+                    ))
+                  )}
+                </div>
+              </div>
+              <div className="card p-3" style={{ background: "var(--fail-bg)", borderColor: "var(--fail-border)" }}>
+                <div className="flex justify-between items-center mb-1.5">
+                  <span className="text-xs font-semibold text-danger">nusactl Cases Failed:</span>
+                  <span className="badge badge-xs badge-danger badge-outline">{toolResult.failed.length}</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {toolResult.failed.length === 0 ? (
+                    <span className="text-xs text-gray-500">None</span>
+                  ) : (
+                    toolResult.failed.map((name, i) => (
+                      <span key={i} className="badge badge-xs badge-danger badge-outline">{name}</span>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
             <div className="kt-terminal p-3 overflow-y-auto" style={{ maxHeight: 160, whiteSpace: "pre-wrap" }}>
               {toolResult.output}
             </div>
           </div>
         </div>
+      </div>
       </div>
     </div>
   );

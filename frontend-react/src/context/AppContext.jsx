@@ -15,6 +15,7 @@ export function AppProvider({ children }) {
   const [userName, setUserName] = useState("Operator");
   const [authenticated, setAuthenticated] = useState(false);
   const [sessionToken, setSessionToken] = useState(() => localStorage.getItem("dashboard_token") || "");
+  const [theme, setTheme] = useState(() => (localStorage.getItem("theme") === "light" ? "light" : "dark"));
   const [toastMsg, setToastMsg] = useState("");
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
@@ -104,6 +105,10 @@ export function AppProvider({ children }) {
           setSelectedCourseState("");
           localStorage.removeItem("selectedCourse");
           setLabs([]);
+        } else if (preferredSlug === "") {
+          setSelectedCourseState("");
+          localStorage.removeItem("selectedCourse");
+          setLabs([]);
         } else if (!targetSlug || !list.find((c) => c.slug === targetSlug)) {
           const first = list[0].slug;
           setSelectedCourseState(first);
@@ -133,9 +138,8 @@ export function AppProvider({ children }) {
   );
 
   useEffect(() => {
-    const savedTheme = localStorage.getItem("theme");
     const html = document.documentElement;
-    if (savedTheme === "light") {
+    if (theme === "light") {
       html.classList.remove("dark");
       html.setAttribute("data-theme", "light");
       html.setAttribute("data-theme-mode", "light");
@@ -144,21 +148,16 @@ export function AppProvider({ children }) {
       html.setAttribute("data-theme", "dark");
       html.setAttribute("data-theme-mode", "dark");
     }
+    localStorage.setItem("theme", theme);
+  }, [theme]);
+
+  useEffect(() => {
     checkAuth();
     refreshCourses();
     refreshTargets();
   }, []);
 
-  const toggleTheme = () => {
-    const html = document.documentElement;
-    const isDark = html.classList.contains("dark") || html.getAttribute("data-theme") === "dark";
-    const next = isDark ? "light" : "dark";
-    if (next === "light") html.classList.remove("dark");
-    else html.classList.add("dark");
-    html.setAttribute("data-theme", next);
-    html.setAttribute("data-theme-mode", next);
-    localStorage.setItem("theme", next);
-  };
+  const toggleTheme = () => setTheme((t) => (t === "dark" ? "light" : "dark"));
 
   const logout = async () => {
     try {
@@ -197,6 +196,7 @@ export function AppProvider({ children }) {
         apiFetch,
         checkAuth,
         logout,
+        theme,
         toggleTheme,
         toastMsg,
         showToast,
@@ -217,10 +217,10 @@ export function AppProvider({ children }) {
             border: "1px solid var(--accent-blue)",
             color: "var(--text-primary)",
             padding: "10px 16px",
-            borderRadius: "6px",
-            boxShadow: "0 4px 12px rgba(0,0,0,0.3)",
+            borderRadius: "8px",
+            boxShadow: "0 8px 24px rgba(0,0,0,0.35)",
             fontSize: "13px",
-            zIndex: 999,
+            zIndex: 1100,
           }}
         >
           {toastMsg}

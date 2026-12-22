@@ -2,17 +2,12 @@ import React, { useState } from "react";
 import { useApp, API_BASE } from "../context/AppContext";
 
 export function LoginModal() {
-  const {
-    showLoginModal,
-    setShowLoginModal,
-    setSessionToken,
-    checkAuth,
-    showToast,
-  } = useApp();
+  const { showLoginModal, setShowLoginModal, setSessionToken, checkAuth, showToast } = useApp();
 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
+  const [loading, setLoading] = useState(false);
 
   if (!showLoginModal) return null;
 
@@ -21,6 +16,7 @@ export function LoginModal() {
       setErrorMsg("Please enter both username and password.");
       return;
     }
+    setLoading(true);
     try {
       const res = await fetch(`${API_BASE}/auth/login`, {
         method: "POST",
@@ -41,17 +37,24 @@ export function LoginModal() {
       }
     } catch (e) {
       setErrorMsg(`Login error: ${e.message}`);
+    } finally {
+      setLoading(false);
     }
   };
 
   return (
-    <div className="modal open" style={{ display: "flex" }}>
+    <div
+      className="modal open"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) setShowLoginModal(false);
+      }}
+    >
       <div className="modal-content max-w-[460px] top-[10%]">
         <div className="modal-header">
           <h3 className="modal-title flex items-center gap-2">
             <i className="ki-filled ki-entrance-left text-primary"></i> Sign In to Dashboard App
           </h3>
-          <button className="btn btn-xs btn-icon btn-light" onClick={() => setShowLoginModal(false)}>
+          <button type="button" className="btn btn-xs btn-icon btn-light" onClick={() => setShowLoginModal(false)}>
             <i className="ki-filled ki-cross"></i>
           </button>
         </div>
@@ -75,6 +78,9 @@ export function LoginModal() {
               placeholder="Enter password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") submit();
+              }}
             />
           </div>
           <div className="card p-3 bg-light-active flex flex-col gap-2">
@@ -95,18 +101,18 @@ export function LoginModal() {
                     setPassword(p);
                   }}
                 >
-                  {lbl} ({p})
+                  {lbl} ({u})
                 </button>
               ))}
             </div>
           </div>
         </div>
-        <div className="modal-footer flex justify-end gap-2.5 px-5 py-4 border-t border-t-gray-200 dark:border-t-coal-100">
+        <div className="modal-footer flex justify-end gap-2 px-5 py-3 border-t border-t-gray-200 dark:border-t-coal-100">
           <button type="button" className="btn btn-sm btn-light" onClick={() => setShowLoginModal(false)}>
             Cancel
           </button>
-          <button type="button" className="btn btn-sm btn-primary" onClick={submit}>
-            <i className="ki-filled ki-check me-1"></i> Sign In
+          <button type="button" className="btn btn-sm btn-primary" disabled={loading} onClick={submit}>
+            <i className="ki-filled ki-check me-1"></i> {loading ? "Signing In..." : "Sign In"}
           </button>
         </div>
       </div>
@@ -119,6 +125,7 @@ export function ImportModal() {
   const [zipBase64, setZipBase64] = useState("");
   const [zipLabel, setZipLabel] = useState("");
   const [gradeJsonText, setGradeJsonText] = useState("");
+  const [loading, setLoading] = useState(false);
 
   if (!showImportModal) return null;
 
@@ -148,6 +155,7 @@ export function ImportModal() {
       alert("Please select a Course Archive (.zip) and/or Grading Export (.json).");
       return;
     }
+    setLoading(true);
     try {
       let body;
       let endpoint;
@@ -185,17 +193,24 @@ export function ImportModal() {
       }
     } catch (e) {
       alert(`Import failed: ${e.message}`);
+    } finally {
+      setLoading(false);
     }
   };
 
   return (
-    <div className="modal open" style={{ display: "flex" }}>
+    <div
+      className="modal open"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) setShowImportModal(false);
+      }}
+    >
       <div className="modal-content max-w-[680px] top-[5%]">
         <div className="modal-header">
           <h3 className="modal-title flex items-center gap-2">
             <i className="ki-filled ki-cloud-add text-primary"></i> Import Course &amp; Grading Package
           </h3>
-          <button className="btn btn-xs btn-icon btn-light" onClick={() => setShowImportModal(false)}>
+          <button type="button" className="btn btn-xs btn-icon btn-light" onClick={() => setShowImportModal(false)}>
             <i className="ki-filled ki-cross"></i>
           </button>
         </div>
@@ -223,11 +238,11 @@ export function ImportModal() {
           </div>
         </div>
         <div className="modal-footer flex justify-end gap-2.5 px-5 py-4 border-t border-t-gray-200 dark:border-t-coal-100">
-          <button className="btn btn-light" onClick={() => setShowImportModal(false)}>
+          <button type="button" className="btn btn-light" onClick={() => setShowImportModal(false)}>
             Cancel
           </button>
-          <button className="btn btn-primary" onClick={submit}>
-            Import &amp; Parse Package
+          <button type="button" className="btn btn-primary" disabled={loading} onClick={submit}>
+            {loading ? "Importing..." : "Import & Parse Package"}
           </button>
         </div>
       </div>
