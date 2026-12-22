@@ -171,6 +171,75 @@ pub fn extract_labs_from_course_json(
     (course_slug, course_title, extracted)
 }
 
+pub fn is_placeholder_grade_case(name: &str, cmd: &str) -> bool {
+    cmd.trim() == "cd ~ && echo \"READY\"" || name.trim() == "case 1 - Memeriksa kesiapan lingkungan lab"
+}
+
+fn map_grade_case_row(c: &sqlx::mysql::MySqlRow) -> Value {
+    json!({
+        "id": row_str(c, "id"),
+        "lab_id": row_str(c, "lab_id"),
+        "case_index": row_i64(c, "case_index"),
+        "name": row_str(c, "name"),
+        "cmd": row_str(c, "cmd"),
+        "expect": row_str(c, "expect"),
+        "hint": row_str(c, "hint"),
+        "debug": row_str(c, "debug"),
+        "log_cmd": row_str(c, "log_cmd"),
+    })
+}
+
+pub async fn fetch_effective_grade_cases(pool: &MySqlPool, lab_id: &str, lab_slug: &str) -> Vec<Value> {
+    let direct: Vec<Value> = sqlx::query("SELECT * FROM grade_cases WHERE lab_id = ? ORDER BY case_index")
+        .bind(lab_id)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default()
+        .iter()
+        .map(map_grade_case_row)
+        .collect();
+
+    let only_placeholder = !direct.is_empty()
+        && direct.iter().all(|g| {
+            is_placeholder_grade_case(
+                g.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+                g.get("cmd").and_then(|v| v.as_str()).unwrap_or(""),
+            )
+        });
+
+    if (direct.is_empty() || only_placeholder) && !lab_slug.trim().is_empty() {
+        let siblings = sqlx::query("SELECT id FROM labs WHERE slug = ? AND id != ?")
+            .bind(lab_slug.trim())
+            .bind(lab_id)
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+        for sib in siblings {
+            let sid = row_str(&sib, "id");
+            let sib_cases: Vec<Value> = sqlx::query("SELECT * FROM grade_cases WHERE lab_id = ? ORDER BY case_index")
+                .bind(&sid)
+                .fetch_all(pool)
+                .await
+                .unwrap_or_default()
+                .iter()
+                .map(map_grade_case_row)
+                .collect();
+            let sib_has_real = !sib_cases.is_empty()
+                && !sib_cases.iter().all(|g| {
+                    is_placeholder_grade_case(
+                        g.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+                        g.get("cmd").and_then(|v| v.as_str()).unwrap_or(""),
+                    )
+                });
+            if sib_has_real {
+                return sib_cases;
+            }
+        }
+    }
+
+    direct
+}
+
 fn unwrap_json_value(mut val: Value) -> Value {
     for _ in 0..3 {
         if let Value::String(ref s) = val {
@@ -233,16 +302,46 @@ pub async fn import_course_export(
         return json!({"status": "error", "message": "Invalid course JSON payload"});
     }
 
-    let crow = sqlx::query("SELECT id FROM courses WHERE slug = ?")
+    let mut crow = sqlx::query("SELECT id, slug, title FROM courses WHERE slug = ?")
         .bind(&course_slug)
         .fetch_optional(pool)
         .await
         .ok()
         .flatten();
 
+    // If exact course slug does not exist yet, match an existing course sharing incoming lab slugs
+    if crow.is_none() && override_slug.is_none() {
+        for lab_obj in &labs_list {
+            let candidate_slug = lab_obj
+                .get("slug")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| resolve_nusactl_grade_slug(lab_obj, Some(&course_slug), None, lab_obj.get("lab_md").and_then(|v| v.as_str())));
+            if candidate_slug.is_empty() {
+                continue;
+            }
+            if let Ok(Some(matched)) = sqlx::query(
+                "SELECT c.id, c.slug, c.title FROM courses c JOIN labs l ON (l.course_id = c.id OR l.course_id = c.slug) WHERE l.slug = ? LIMIT 1"
+            )
+            .bind(&candidate_slug)
+            .fetch_optional(pool)
+            .await
+            {
+                course_slug = row_str(&matched, "slug");
+                let existing_title = row_str(&matched, "title");
+                if !existing_title.is_empty() && course_title.ends_with(" Course") {
+                    course_title = existing_title;
+                }
+                crow = Some(matched);
+                break;
+            }
+        }
+    }
+
     let course_id = if let Some(r) = crow {
         let cid = row_str(&r, "id");
-        if override_slug.is_none() && !course_title.is_empty() {
+        if override_slug.is_none() && !course_title.is_empty() && !course_title.ends_with(" Course") {
             let _ = sqlx::query("UPDATE courses SET title = ? WHERE id = ?")
                 .bind(&course_title)
                 .bind(&cid)
@@ -383,7 +482,12 @@ pub async fn import_course_export(
             .and_then(|v| v.as_array())
             .cloned()
             .unwrap_or_default();
-        if cases.is_empty() && !lab_md.is_empty() {
+        let existing_cases_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM grade_cases WHERE lab_id = ?")
+            .bind(&lab_id)
+            .fetch_one(pool)
+            .await
+            .unwrap_or(0);
+        if cases.is_empty() && existing_cases_count == 0 && !lab_md.is_empty() {
             cases = synthesize_cases_from_lab_md(&lab_md, None);
         }
 

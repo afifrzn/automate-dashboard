@@ -26,7 +26,10 @@ use crate::ai_agent::{
 use crate::auth::{
     create_session, delete_session, extract_auth, log_activity, verify_user_credentials,
 };
-use crate::importer::{export_patched_course, import_course_export, import_course_zip_and_grading};
+use crate::importer::{
+    export_patched_course, fetch_effective_grade_cases, import_course_export,
+    import_course_zip_and_grading,
+};
 use crate::lint_engine::{check_content_parity, lint_content_markdown, lint_lab, search_impact};
 use crate::models::{row_bool, row_i64, row_opt_str, row_str, AppState};
 use crate::reports::{
@@ -413,26 +416,8 @@ pub async fn list_course_labs(State(state): State<AppState>, Path(course_slug): 
         let def_slug = resolve_nusactl_grade_slug(&lobj, Some(&course_slug), None, Some(&lmd));
         lobj["default_grade_slug"] = json!(def_slug);
 
-        let grade_rows: Vec<Value> = sqlx::query("SELECT * FROM grade_cases WHERE lab_id = ? ORDER BY case_index")
-            .bind(&lid)
-            .fetch_all(&state.pool)
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .map(|c| {
-                json!({
-                    "id": row_str(&c, "id"),
-                    "lab_id": row_str(&c, "lab_id"),
-                    "case_index": row_i64(&c, "case_index"),
-                    "name": row_str(&c, "name"),
-                    "cmd": row_str(&c, "cmd"),
-                    "expect": row_str(&c, "expect"),
-                    "hint": row_str(&c, "hint"),
-                    "debug": row_str(&c, "debug"),
-                    "log_cmd": row_str(&c, "log_cmd"),
-                })
-            })
-            .collect();
+        let lab_slug = row_str(&l, "slug");
+        let grade_rows = fetch_effective_grade_cases(&state.pool, &lid, &lab_slug).await;
         lobj["grade"] = json!(grade_rows);
 
         let mut val_map = serde_json::Map::new();
@@ -555,26 +540,10 @@ pub async fn get_lab_detail(State(state): State<AppState>, Path(lab_id): Path<St
         return json_res(StatusCode::NOT_FOUND, json!({"error": "Lab not found"}));
     };
     let lid = row_str(&r, "id");
-    let cases: Vec<Value> = sqlx::query("SELECT * FROM grade_cases WHERE lab_id = ? ORDER BY case_index")
-        .bind(&lid)
-        .fetch_all(&state.pool)
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .map(|c| {
-            json!({
-                "id": row_str(&c, "id"),
-                "lab_id": row_str(&c, "lab_id"),
-                "case_index": row_i64(&c, "case_index"),
-                "name": row_str(&c, "name"),
-                "cmd": row_str(&c, "cmd"),
-                "expect": row_str(&c, "expect"),
-                "hint": row_str(&c, "hint"),
-                "debug": row_str(&c, "debug"),
-                "log_cmd": row_str(&c, "log_cmd"),
-            })
-        })
-        .collect();
+    let lslug = row_str(&r, "slug");
+    let cases = fetch_effective_grade_cases(&state.pool, &lid, &lslug).await;
+    let (resolved_md, _) = resolve_lab_markdown(&state.pool, &lid).await;
+    let effective_md = if row_str(&r, "lab_md").trim().is_empty() { resolved_md } else { row_str(&r, "lab_md") };
     json_res(
         StatusCode::OK,
         json!({
@@ -584,8 +553,8 @@ pub async fn get_lab_detail(State(state): State<AppState>, Path(lab_id): Path<St
             "chapter": row_str(&r, "chapter"),
             "part": row_str(&r, "part"),
             "description": row_str(&r, "description"),
-            "slug": row_str(&r, "slug"),
-            "lab_md": row_str(&r, "lab_md"),
+            "slug": lslug,
+            "lab_md": effective_md,
             "vars": serde_json::from_str::<Value>(&row_str(&r, "vars_json")).unwrap_or_else(|_| json!({})),
             "start": serde_json::from_str::<Value>(&row_str(&r, "start_json")).unwrap_or_else(|_| json!([])),
             "finish": serde_json::from_str::<Value>(&row_str(&r, "finish_json")).unwrap_or_else(|_| json!([])),
@@ -622,25 +591,8 @@ pub async fn get_lab_md(State(state): State<AppState>, Path(lab_id): Path<String
             .map(|r| row_str(&r, "slug"))
             .unwrap_or(cid);
         lab_vars = serde_json::from_str(&row_str(&l, "vars_json")).unwrap_or_else(|_| json!({}));
-        grade_cases = sqlx::query("SELECT * FROM grade_cases WHERE lab_id = ? ORDER BY case_index")
-            .bind(&lid)
-            .fetch_all(&state.pool)
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .map(|c| {
-                json!({
-                    "id": row_str(&c, "id"),
-                    "case_index": row_i64(&c, "case_index"),
-                    "name": row_str(&c, "name"),
-                    "cmd": row_str(&c, "cmd"),
-                    "expect": row_str(&c, "expect"),
-                    "hint": row_str(&c, "hint"),
-                    "debug": row_str(&c, "debug"),
-                    "log_cmd": row_str(&c, "log_cmd"),
-                })
-            })
-            .collect();
+        let lslug = row_str(&l, "slug");
+        grade_cases = fetch_effective_grade_cases(&state.pool, &lid, &lslug).await;
         lab_val = json!({
             "id": lid,
             "chapter": row_str(&l, "chapter"),
@@ -1205,25 +1157,18 @@ pub async fn start_run(
             return json_res(StatusCode::NOT_FOUND, json!({"error": "Lab not found"}));
         };
         let lid = row_str(&lrow, "id");
-        let db_cases: Vec<Value> = sqlx::query("SELECT * FROM grade_cases WHERE lab_id = ? ORDER BY case_index")
-            .bind(&lid)
-            .fetch_all(&state.pool)
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .map(|c| {
-                json!({
-                    "id": row_str(&c, "id"),
-                    "case_index": row_i64(&c, "case_index"),
-                    "name": row_str(&c, "name"),
-                    "cmd": row_str(&c, "cmd"),
-                    "expect": row_str(&c, "expect"),
-                    "hint": row_str(&c, "hint"),
-                    "debug": row_str(&c, "debug"),
-                    "log_cmd": row_str(&c, "log_cmd"),
-                })
-            })
-            .collect();
+        let lslug = row_str(&lrow, "slug");
+        let db_cases = fetch_effective_grade_cases(&state.pool, &lid, &lslug).await;
+        let effective_md = if let Some(cmd) = custom_lab_md {
+            cmd
+        } else {
+            let direct_md = row_str(&lrow, "lab_md");
+            if direct_md.trim().is_empty() {
+                resolve_lab_markdown(&state.pool, &lid).await.0
+            } else {
+                direct_md
+            }
+        };
         json!({
             "id": lid,
             "export_id": row_str(&lrow, "export_id"),
@@ -1231,10 +1176,10 @@ pub async fn start_run(
             "chapter": row_str(&lrow, "chapter"),
             "part": row_str(&lrow, "part"),
             "description": row_str(&lrow, "description"),
-            "slug": row_str(&lrow, "slug"),
+            "slug": lslug,
             "vars": serde_json::from_str::<Value>(&row_str(&lrow, "vars_json")).unwrap_or_else(|_| json!({})),
             "grade": custom_cases.unwrap_or(db_cases),
-            "lab_md": custom_lab_md.unwrap_or_else(|| row_str(&lrow, "lab_md"))
+            "lab_md": effective_md
         })
     };
 

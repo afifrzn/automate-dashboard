@@ -44,6 +44,8 @@ pub fn resolve_nusactl_grade_slug(
         ("glpc", "glpc"),
         ("gladm", "gladm"),
         ("gitlab-admin", "gladm"),
+        ("lightweight-kubernetes", "k3d"),
+        ("k3d", "k3d"),
         ("dok8s", "dok8s"),
         ("devops-k8s", "dok8s"),
     ];
@@ -348,7 +350,7 @@ pub fn synthesize_cases_from_lab_md(lab_md: &str, _target: Option<&TargetRecord>
 }
 
 pub async fn resolve_lab_markdown(pool: &MySqlPool, lab_id: &str) -> (String, String) {
-    if let Ok(Some(row)) = sqlx::query("SELECT lab_md FROM labs WHERE id = ? OR export_id = ?")
+    if let Ok(Some(row)) = sqlx::query("SELECT lab_md, slug FROM labs WHERE id = ? OR export_id = ?")
         .bind(lab_id)
         .bind(lab_id)
         .fetch_optional(pool)
@@ -357,6 +359,21 @@ pub async fn resolve_lab_markdown(pool: &MySqlPool, lab_id: &str) -> (String, St
         let md = row_str(&row, "lab_md");
         if !md.trim().is_empty() {
             return (md, "database".to_string());
+        }
+        let slug = row_str(&row, "slug");
+        if !slug.trim().is_empty() {
+            if let Ok(Some(sib)) = sqlx::query(
+                "SELECT lab_md FROM labs WHERE slug = ? AND lab_md != '' LIMIT 1"
+            )
+            .bind(&slug)
+            .fetch_optional(pool)
+            .await
+            {
+                let sib_md = row_str(&sib, "lab_md");
+                if !sib_md.trim().is_empty() {
+                    return (sib_md, "database_alias".to_string());
+                }
+            }
         }
     }
     (String::new(), "none".to_string())
