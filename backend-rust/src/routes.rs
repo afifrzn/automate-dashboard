@@ -1324,7 +1324,12 @@ pub async fn import_course_export_handler(
     let ctx = extract_auth(&state.pool, &headers).await;
     let preview = q.get("preview").map(|s| s == "true").unwrap_or(false);
     let res = import_course_export(&state.pool, &body, &ctx.user_id, !preview, None).await;
-    json_res(StatusCode::OK, res)
+    let status = if res.get("status").and_then(|v| v.as_str()) == Some("error") {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::OK
+    };
+    json_res(status, res)
 }
 
 pub async fn import_package_handler(
@@ -1336,10 +1341,16 @@ pub async fn import_package_handler(
     let zip_src = body
         .get("zip_path")
         .or_else(|| body.get("zip_base64"))
-        .and_then(|v| v.as_str());
-    let grade_json = body.get("grade_json");
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty());
+    let grade_json = body.get("grade_json").filter(|v| !v.is_null());
     let res = import_course_zip_and_grading(&state.pool, zip_src, grade_json, &ctx.user_id).await;
-    json_res(StatusCode::OK, res)
+    let status = if res.get("status").and_then(|v| v.as_str()) == Some("error") {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::OK
+    };
+    json_res(status, res)
 }
 
 pub async fn export_course_handler(

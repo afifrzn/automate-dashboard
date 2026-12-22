@@ -180,16 +180,25 @@ export function ImportModal() {
         headers: { "Content-Type": "application/json" },
         body,
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = { status: "error", message: rawText || `HTTP ${res.status}` };
+      }
+
       if (res.ok && data.status === "success") {
-        showToast(`Imported ${data.course_title || data.course}: ${data.labs_imported ?? data.total ?? 0} Labs loaded`);
+        const label = data.course_title || data.course_slug || data.course || "Course Package";
+        const count = data.labs_imported ?? data.grade_labs_imported ?? data.total ?? 0;
+        showToast(`Imported ${label}: ${count} Labs loaded`);
         setZipBase64("");
         setZipLabel("");
         setGradeJsonText("");
         setShowImportModal(false);
-        await refreshCourses(data.course_slug || data.course);
+        await refreshCourses(data.course_slug || data.course || "");
       } else {
-        alert(`Import error: ${data.message || data.error || "Server error"}`);
+        alert(`Import error: ${data.message || data.error || `HTTP ${res.status}`}`);
       }
     } catch (e) {
       alert(`Import failed: ${e.message}`);

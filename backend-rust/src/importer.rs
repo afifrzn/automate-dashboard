@@ -103,6 +103,17 @@ pub fn extract_labs_from_course_json(
                 .unwrap_or("")
                 .trim()
                 .to_string();
+            let inst_md = sec
+                .get("task_setting")
+                .and_then(|t| t.get("instruction_md"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            let combined_md = if inst_md.is_empty() {
+                content_md.clone()
+            } else {
+                format!("{}\n{}", content_md, inst_md)
+            };
 
             let mut chapter: Option<String> = None;
             let mut part: Option<String> = None;
@@ -121,7 +132,7 @@ pub fn extract_labs_from_course_json(
                 }
             }
             if chapter.is_none() || part.is_none() {
-                if let Some(cap) = re_cmd.captures(&content_md) {
+                if let Some(cap) = re_cmd.captures(&combined_md) {
                     if sec_slug.is_empty() {
                         sec_slug = cap[1].to_string();
                     }
@@ -133,7 +144,7 @@ pub fn extract_labs_from_course_json(
             let ch = chapter.unwrap_or_else(|| format!("{:0>3}", mod_order));
             let pt = part.unwrap_or_else(|| lab_idx_in_mod.to_string());
             if sec_slug.is_empty() {
-                sec_slug = resolve_nusactl_grade_slug(&json!({"chapter": ch, "part": pt}), Some(&course_slug), None, Some(&content_md));
+                sec_slug = resolve_nusactl_grade_slug(&json!({"chapter": ch, "part": pt}), Some(&course_slug), None, Some(&combined_md));
             }
             let export_id = sec
                 .get("_id")
@@ -160,6 +171,19 @@ pub fn extract_labs_from_course_json(
     (course_slug, course_title, extracted)
 }
 
+fn unwrap_json_value(mut val: Value) -> Value {
+    for _ in 0..3 {
+        if let Value::String(ref s) = val {
+            if let Ok(inner) = serde_json::from_str::<Value>(s) {
+                val = inner;
+                continue;
+            }
+        }
+        break;
+    }
+    val
+}
+
 pub async fn import_course_export(
     pool: &MySqlPool,
     body: &Value,
@@ -167,12 +191,7 @@ pub async fn import_course_export(
     apply_changes: bool,
     override_slug: Option<&str>,
 ) -> Value {
-    let mut parsed = body.clone();
-    if let Some(s) = parsed.as_str() {
-        if let Ok(v) = serde_json::from_str::<Value>(s) {
-            parsed = v;
-        }
-    }
+    let parsed = unwrap_json_value(body.clone());
 
     let mut course_slug = override_slug.unwrap_or("dok8s").to_string();
     let mut course_title = format!("{} Course", course_slug.to_uppercase());
@@ -222,7 +241,15 @@ pub async fn import_course_export(
         .flatten();
 
     let course_id = if let Some(r) = crow {
-        row_str(&r, "id")
+        let cid = row_str(&r, "id");
+        if override_slug.is_none() && !course_title.is_empty() {
+            let _ = sqlx::query("UPDATE courses SET title = ? WHERE id = ?")
+                .bind(&course_title)
+                .bind(&cid)
+                .execute(pool)
+                .await;
+        }
+        cid
     } else {
         let cid = Uuid::new_v4().to_string();
         let _ = sqlx::query(
@@ -245,15 +272,28 @@ pub async fn import_course_export(
         });
     }
 
-    let mut existing_rows = HashMap::new();
-    for r in sqlx::query("SELECT id, export_id FROM labs WHERE course_id = ? OR course_id = ?")
+    let mut existing_by_export = HashMap::new();
+    let mut existing_by_slug = HashMap::new();
+    let mut existing_by_cp: HashMap<(String, String), String> = HashMap::new();
+    for r in sqlx::query("SELECT id, export_id, slug, chapter, part FROM labs WHERE course_id = ? OR course_id = ?")
         .bind(&course_id)
         .bind(&course_slug)
         .fetch_all(pool)
         .await
         .unwrap_or_default()
     {
-        existing_rows.insert(row_str(&r, "export_id"), row_str(&r, "id"));
+        let lid = row_str(&r, "id");
+        let eid = row_str(&r, "export_id");
+        let lslug = row_str(&r, "slug");
+        let lch = row_str(&r, "chapter");
+        let lpt = row_str(&r, "part");
+        if !eid.is_empty() {
+            existing_by_export.insert(eid, lid.clone());
+        }
+        if !lslug.is_empty() {
+            existing_by_slug.insert(lslug, lid.clone());
+        }
+        existing_by_cp.insert((lch, lpt), lid);
     }
 
     let mut imported_count = 0usize;
@@ -293,12 +333,19 @@ pub async fn import_course_export(
         let start_json = lab_obj.get("start").map(|v| v.to_string()).unwrap_or_else(|| "[]".to_string());
         let finish_json = lab_obj.get("finish").map(|v| v.to_string()).unwrap_or_else(|| "[]".to_string());
 
-        let lab_id = if let Some(existing_id) = existing_rows.get(&export_id) {
+        let matched_existing_id = existing_by_export
+            .get(&export_id)
+            .or_else(|| existing_by_slug.get(&slug))
+            .or_else(|| existing_by_cp.get(&(chapter.clone(), part.clone())))
+            .cloned();
+
+        let lab_id = if let Some(existing_id) = matched_existing_id {
             let _ = sqlx::query(
-                "UPDATE labs SET chapter=?, part=?, description=?, vars_json=?, start_json=?, finish_json=?, slug=?, lab_md=CASE WHEN ? != '' THEN ? ELSE lab_md END WHERE id=?"
+                "UPDATE labs SET chapter=?, part=?, description=CASE WHEN ? != '' THEN ? ELSE description END, vars_json=?, start_json=?, finish_json=?, slug=?, lab_md=CASE WHEN ? != '' THEN ? ELSE lab_md END WHERE id=?"
             )
             .bind(&chapter)
             .bind(&part)
+            .bind(&desc)
             .bind(&desc)
             .bind(&vars_json)
             .bind(&start_json)
@@ -306,10 +353,10 @@ pub async fn import_course_export(
             .bind(&slug)
             .bind(&lab_md)
             .bind(&lab_md)
-            .bind(existing_id)
+            .bind(&existing_id)
             .execute(pool)
             .await;
-            existing_id.clone()
+            existing_id
         } else {
             let lid = Uuid::new_v4().to_string();
             let _ = sqlx::query(
@@ -389,38 +436,61 @@ pub async fn import_course_export(
     })
 }
 
+fn extract_course_json_from_zip_source(src: &str) -> Result<Value, String> {
+    let bytes = if std::path::Path::new(src).exists() {
+        std::fs::read(src).map_err(|e| format!("Failed to read zip file: {}", e))?
+    } else {
+        let trimmed = src.trim();
+        let raw_b64 = if trimmed.starts_with("data:") {
+            trimmed.split_once(',').map(|(_, rhs)| rhs).unwrap_or(trimmed)
+        } else {
+            trimmed
+        };
+        let clean_b64: String = raw_b64.chars().filter(|c| !c.is_whitespace()).collect();
+
+        base64::engine::general_purpose::STANDARD
+            .decode(clean_b64)
+            .map_err(|e| format!("Failed to decode base64 zip: {}", e))?
+    };
+
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
+        .map_err(|e| format!("Invalid zip archive: {}", e))?;
+
+    for i in 0..archive.len() {
+        let Ok(mut file) = archive.by_index(i) else { continue; };
+        let fname = file.name().to_string();
+        if !fname.ends_with(".json") || fname.starts_with("__MACOSX") || fname.contains("/__MACOSX") {
+            continue;
+        }
+        let mut txt = String::new();
+        if file.read_to_string(&mut txt).is_ok() {
+            if let Ok(raw) = serde_json::from_str::<Value>(&txt) {
+                let v = unwrap_json_value(raw);
+                if v.get("modules").is_some() || v.get("labs").is_some() || v.is_array() {
+                    return Ok(v);
+                }
+            }
+        }
+    }
+
+    Err("No valid course JSON found inside the zip archive.".to_string())
+}
+
 pub async fn import_course_zip_and_grading(
     pool: &MySqlPool,
     zip_b64_or_path: Option<&str>,
     grade_data: Option<&Value>,
     user_id: &str,
 ) -> Value {
+    let valid_grade_data = grade_data.filter(|v| !v.is_null());
     let mut extracted_course: Option<Value> = None;
 
-    if let Some(src) = zip_b64_or_path {
-        let bytes_opt = if std::path::Path::new(src).exists() {
-            std::fs::read(src).ok()
-        } else {
-            let clean_b64 = src.split(',').last().unwrap_or(src);
-            base64::engine::general_purpose::STANDARD.decode(clean_b64).ok()
-        };
-
-        if let Some(bytes) = bytes_opt {
-            if let Ok(mut archive) = zip::ZipArchive::new(Cursor::new(bytes)) {
-                for i in 0..archive.len() {
-                    if let Ok(mut file) = archive.by_index(i) {
-                        if file.name().ends_with(".json") {
-                            let mut txt = String::new();
-                            if file.read_to_string(&mut txt).is_ok() {
-                                if let Ok(v) = serde_json::from_str::<Value>(&txt) {
-                                    if v.get("modules").is_some() || v.get("labs").is_some() || v.is_array() {
-                                        extracted_course = Some(v);
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                    }
+    if let Some(src) = zip_b64_or_path.filter(|s| !s.trim().is_empty()) {
+        match extract_course_json_from_zip_source(src) {
+            Ok(v) => extracted_course = Some(v),
+            Err(msg) => {
+                if valid_grade_data.is_none() {
+                    return json!({"status": "error", "message": msg});
                 }
             }
         }
@@ -428,11 +498,16 @@ pub async fn import_course_zip_and_grading(
 
     let mut res = if let Some(ref ec) = extracted_course {
         import_course_export(pool, ec, user_id, true, None).await
+    } else if let Some(gd) = valid_grade_data {
+        return import_course_export(pool, gd, user_id, true, None).await;
     } else {
-        json!({"status": "success", "labs_imported": 0})
+        return json!({
+            "status": "error",
+            "message": "No Course Archive (.zip) or Grading JSON provided."
+        });
     };
 
-    if let Some(gd) = grade_data {
+    if let Some(gd) = valid_grade_data {
         let override_slug = res.get("course_slug").and_then(|v| v.as_str()).map(|s| s.to_string());
         let gres = import_course_export(pool, gd, user_id, true, override_slug.as_deref()).await;
         if let Some(n) = gres.get("labs_imported").and_then(|v| v.as_i64()) {

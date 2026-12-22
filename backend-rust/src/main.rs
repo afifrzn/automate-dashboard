@@ -9,6 +9,9 @@ mod run_engine;
 mod ssh;
 
 use axum::{
+    extract::{DefaultBodyLimit, State},
+    http::{header, StatusCode},
+    response::{IntoResponse, Response},
     routing::{get, patch, post, put},
     Router,
 };
@@ -18,7 +21,6 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use tower_http::cors::{Any, CorsLayer};
-use axum::{extract::State, http::{header, StatusCode}, response::{IntoResponse, Response}};
 use tower_http::services::ServeDir;
 
 async fn spa_index_handler(State(state): State<AppState>) -> Response {
@@ -133,6 +135,7 @@ async fn main() {
         .nest_service("/app-assets", ServeDir::new(&app_assets_dir))
         .nest_service("/assets", ServeDir::new(&assets_fallback))
         .fallback(get(spa_index_handler))
+        .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(cors)
         .with_state(state);
 
