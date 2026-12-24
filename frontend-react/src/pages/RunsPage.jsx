@@ -240,6 +240,10 @@ export default function RunsPage() {
         const p = JSON.parse(e.data);
         appendLog(`[Step ${p.step}/${p.total}] ${p.cmd} ...`);
       });
+      es.addEventListener("ai_step_heartbeat", (e) => {
+        const p = JSON.parse(e.data);
+        appendLog(`[Step ${p.step}/${p.total}] still running... ${p.elapsed_sec}s elapsed`);
+      });
       es.addEventListener("ai_step_done", (e) => {
         const p = JSON.parse(e.data);
         const firstLine = (p.stdout || p.stderr || "").split("\n")[0].trim();

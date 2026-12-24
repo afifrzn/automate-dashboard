@@ -3,6 +3,8 @@ use regex::Regex;
 use serde_json::{json, Value};
 use sqlx::MySqlPool;
 use std::collections::{HashMap, HashSet};
+use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 use crate::auth::log_activity;
@@ -403,7 +405,30 @@ pub fn execute_lab_instructions_agent(
         let (code, stdout, stderr) = if is_mock {
             (0, format!("Simulated step {} ok", s_num), String::new())
         } else {
-            execute_remote_ssh(target, s_cmd, env_vars, 180)
+            // Long steps (e.g. `nusactl start` self-updates for ~2 minutes) only report once they finish,
+            // so emit a heartbeat every 15s to show the run is still alive.
+            let (tx, rx) = channel::<()>();
+            let started = Instant::now();
+            std::thread::scope(|sc| {
+                let worker = sc.spawn(move || {
+                    let r = execute_remote_ssh(target, s_cmd, env_vars, 180);
+                    let _ = tx.send(());
+                    r
+                });
+                loop {
+                    match rx.recv_timeout(Duration::from_secs(15)) {
+                        Err(RecvTimeoutError::Timeout) => emit("ai_step_heartbeat", json!({
+                            "step": s_num,
+                            "total": total,
+                            "elapsed_sec": started.elapsed().as_secs()
+                        })),
+                        _ => break,
+                    }
+                }
+                worker
+                    .join()
+                    .unwrap_or((255, String::new(), "step worker panicked".to_string()))
+            })
         };
         if code != 0 {
             all_ok = false;
